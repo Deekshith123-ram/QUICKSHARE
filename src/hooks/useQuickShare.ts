@@ -35,6 +35,19 @@ import {
   triggerBrowserDownload,
 } from '../utils/fileHelpers';
 import {
+  checkNativeNotificationPermission,
+  initNativeBridge,
+  saveFileNatively,
+  startAndroidTransferForegroundService,
+  stopAndroidTransferForegroundService,
+} from '../utils/nativeBridge';
+import {
+  apiUrl,
+  getApiBaseUrl,
+  getDefaultSaveDestinationLabel,
+  isGenuineNativeApp,
+} from '../utils/nativeRuntime';
+import {
   cacheReceivedBlob,
   clearCachedBlobs,
   getCachedBlob,
@@ -243,7 +256,9 @@ export function useQuickShare() {
   const [history, setHistory] = useState<TransferHistoryEntry[]>(() => loadHistory());
 
   const [saveDirectoryHandle, setSaveDirectoryHandle] = useState<DirectoryHandleLike | null>(null);
-  const [saveDirectoryName, setSaveDirectoryName] = useState<string>('Browser Downloads folder');
+  const [saveDirectoryName, setSaveDirectoryName] = useState<string>(() =>
+    getDefaultSaveDestinationLabel()
+  );
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
   );
@@ -300,8 +315,18 @@ export function useQuickShare() {
       // Ignore URL parsing errors
     }
 
+    void initNativeBridge().then(async () => {
+      const btRes = await checkBluetoothStatus(platform);
+      setBluetoothStatus(btRes.status);
+      setBluetoothDetail(btRes.detail);
+      if (isGenuineNativeApp()) {
+        const perm = await checkNativeNotificationPermission();
+        setNotificationPermission(perm);
+      }
+    });
+
     void registerQuickShareServiceWorker();
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    if (!isGenuineNativeApp() && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       const onSwMessage = (event: MessageEvent) => {
         const data = event.data as { type?: string; transferId?: string } | undefined;
         if (data?.type === 'quickshare:open-received') {
@@ -313,7 +338,7 @@ export function useQuickShare() {
         navigator.serviceWorker.removeEventListener('message', onSwMessage);
       };
     }
-  }, []);
+  }, [platform]);
 
   // Monitor browser online/offline connectivity for accurate error reporting
   useEffect(() => {
@@ -354,6 +379,23 @@ export function useQuickShare() {
     void refreshBluetoothStatus();
   }, [refreshBluetoothStatus, settings.bluetoothDiscoveryEnabled]);
 
+  useEffect(() => {
+    const active = activeTransfers.find(
+      (t) =>
+        t.status === 'transferring' ||
+        t.status === 'connecting' ||
+        t.status === 'waiting-for-device'
+    );
+    if (active) {
+      void startAndroidTransferForegroundService(
+        active.direction === 'receive' ? 'QuickShare Receiving Files' : 'QuickShare Sending Files',
+        `${active.peerName} · ${active.files.length} file${active.files.length === 1 ? '' : 's'}`
+      );
+    } else {
+      void stopAndroidTransferForegroundService();
+    }
+  }, [activeTransfers]);
+
   const sendWs = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -381,7 +423,7 @@ export function useQuickShare() {
         endpoint = '/api/signal/heartbeat';
       }
 
-      void fetch(endpoint, {
+      void fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -514,7 +556,14 @@ export function useQuickShare() {
 
     const blob = new Blob(fileBuf.chunks as BlobPart[], { type: fileBuf.meta.mimeType || 'application/octet-stream' });
     fileBuf.chunks = [];
-    triggerBrowserDownload(blob, fileBuf.uniqueName);
+    if (isGenuineNativeApp()) {
+      const nativeResult = await saveFileNatively(blob, fileBuf.uniqueName);
+      if (!nativeResult.saved) {
+        triggerBrowserDownload(blob, fileBuf.uniqueName);
+      }
+    } else {
+      triggerBrowserDownload(blob, fileBuf.uniqueName);
+    }
     await cacheReceivedBlob(fileBuf.meta.id, blob);
   }, []);
 
@@ -626,7 +675,7 @@ export function useQuickShare() {
         timestamp: Date.now(),
         durationMs,
         transportMode: session.transportMode,
-        saveLocation: saveDirectoryRef.current ? saveDirectoryRef.current.name : 'Browser Downloads folder',
+        saveLocation: saveDirectoryRef.current ? saveDirectoryRef.current.name : getDefaultSaveDestinationLabel(),
       });
 
       // Fire genuine OS notification ONLY after the file is completely received and saved
@@ -1617,7 +1666,7 @@ export function useQuickShare() {
         if (sessionTokenRef.current) {
           headers.Authorization = `Bearer ${sessionTokenRef.current}`;
         }
-        const res = await fetch('/api/signal/register', {
+        const res = await fetch(apiUrl('/api/signal/register'), {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -1686,7 +1735,7 @@ export function useQuickShare() {
           await registerServerless();
         } else {
           try {
-            const res = await fetch('/api/signal/heartbeat', {
+            const res = await fetch(apiUrl('/api/signal/heartbeat'), {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -1797,7 +1846,7 @@ export function useQuickShare() {
 
     const bootstrap = async () => {
       // Fetch STUN/TURN configuration without blocking startup
-      void fetch('/api/ice-servers')
+      void fetch(apiUrl('/api/ice-servers'))
         .then((r) => (r.ok ? r.json() : null))
         .then((data: { iceServers?: RTCIceServer[] } | null) => {
           if (data && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
@@ -1811,7 +1860,7 @@ export function useQuickShare() {
       let websocketSupported = true;
       let isVercelRuntime = false;
       try {
-        const healthRes = await fetch('/api/health');
+        const healthRes = await fetch(apiUrl('/api/health'));
         if (healthRes.ok) {
           const health = (await healthRes.json()) as {
             runtime?: string;
@@ -1828,9 +1877,14 @@ export function useQuickShare() {
 
       if (closed) return;
 
+      const remoteApiBase = getApiBaseUrl();
       if (externalWsUrl) {
         connectWebSocket(externalWsUrl, false);
-      } else if (isVercelRuntime || !websocketSupported) {
+      } else if (
+        isVercelRuntime ||
+        !websocketSupported ||
+        (isGenuineNativeApp() && Boolean(remoteApiBase))
+      ) {
         startServerlessLoop();
       } else {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -2343,7 +2397,7 @@ export function useQuickShare() {
 
   const resetSaveDirectory = useCallback(() => {
     setSaveDirectoryHandle(null);
-    setSaveDirectoryName('Browser Downloads folder');
+    setSaveDirectoryName(getDefaultSaveDestinationLabel());
   }, []);
 
   const requestNotifications = useCallback(async () => {
@@ -2362,6 +2416,10 @@ export function useQuickShare() {
   const openHistoryFile = useCallback(async (fileId: string, savedName: string) => {
     const blob = await getCachedBlob(fileId);
     if (!blob) return false;
+    if (isGenuineNativeApp()) {
+      const nativeRes = await saveFileNatively(blob, savedName);
+      if (nativeRes.saved) return true;
+    }
     triggerBrowserDownload(blob, savedName);
     return true;
   }, []);

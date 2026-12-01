@@ -1,7 +1,19 @@
 import { registerSW } from 'virtual:pwa-register';
 import type { FileCategory, PlatformType, SelectedFileItem } from '../types/quickshare';
+import {
+  requestNativeOSNotificationPermission,
+  sendNativeOSNotification,
+} from './nativeBridge';
+import { detectNativeRuntime, isGenuineNativeApp } from './nativeRuntime';
 
 export function detectPlatform(): PlatformType {
+  const nativeRuntime = detectNativeRuntime();
+  if (nativeRuntime === 'capacitor-android') return 'Android';
+  if (nativeRuntime === 'capacitor-ios') return 'iPhone';
+  if (nativeRuntime === 'tauri-windows') return 'Windows';
+  if (nativeRuntime === 'tauri-macos') return 'Mac';
+  if (nativeRuntime === 'tauri-linux') return 'Linux';
+
   if (typeof navigator === 'undefined') return 'Web';
   const ua = navigator.userAgent || '';
   const platform =
@@ -185,12 +197,14 @@ export function formatPairingCode(code: string): string {
 }
 
 export function isNotificationSupported(): boolean {
+  if (isGenuineNativeApp()) return true;
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
 let swRegistered = false;
 
 export async function registerQuickShareServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (isGenuineNativeApp()) return null;
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
     if (!swRegistered) {
@@ -206,6 +220,9 @@ export async function registerQuickShareServiceWorker(): Promise<ServiceWorkerRe
 }
 
 export async function requestOSNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (isGenuineNativeApp()) {
+    return await requestNativeOSNotificationPermission();
+  }
   if (!isNotificationSupported()) return 'unsupported';
   if (Notification.permission === 'granted') {
     await registerQuickShareServiceWorker();
@@ -229,6 +246,10 @@ export function sendOSNotification(
   onClick?: () => void,
   transferId?: string
 ): void {
+  if (isGenuineNativeApp()) {
+    void sendNativeOSNotification(title, body, transferId);
+    return;
+  }
   if (!isNotificationSupported()) return;
   if (Notification.permission !== 'granted') return;
 
@@ -314,6 +335,7 @@ export interface DirectoryHandleLike {
 }
 
 export function isDirectoryPickerSupported(): boolean {
+  if (isGenuineNativeApp()) return false;
   return typeof window !== 'undefined' && typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
 }
 

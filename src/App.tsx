@@ -189,6 +189,12 @@ export default function App() {
               onResetSaveDirectory={qs.resetSaveDirectory}
               onRequestNotifications={qs.requestNotifications}
               pwaInstalled={pwaInstall.isInstalled}
+              isNativeApp={pwaInstall.isNativeApp}
+              nativeVerified={pwaInstall.nativeVerified}
+              nativeRuntime={pwaInstall.nativeRuntime}
+              nativeAppId={pwaInstall.nativeAppId}
+              nativeVersion={pwaInstall.nativeVersion}
+              isPwaStandalone={pwaInstall.isPwaStandalone}
               pwaCanPromptNatively={pwaInstall.canPromptNatively}
               onInstallApp={pwaInstall.triggerInstall}
               onOpenInstallGuide={pwaInstall.openInstallGuide}
@@ -223,10 +229,13 @@ export default function App() {
 
       <InstallPromptCard
         isInstalled={pwaInstall.isInstalled}
+        isNativeApp={pwaInstall.isNativeApp}
+        isPwaStandalone={pwaInstall.isPwaStandalone}
         canPromptNatively={pwaInstall.canPromptNatively}
         installPlatform={pwaInstall.installPlatform}
         isIOSSafari={pwaInstall.isIOSSafari}
         isMacSafari={pwaInstall.isMacSafari}
+        nativeDownloadUrls={pwaInstall.nativeDownloadUrls}
         isSuggestionVisible={pwaInstall.isSuggestionVisible}
         isGuideOpen={pwaInstall.isGuideOpen}
         isInstalling={pwaInstall.isInstalling}

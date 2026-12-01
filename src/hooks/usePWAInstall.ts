@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getNativeRuntimeDetails, initNativeBridge, type NativeRuntimeDetails } from '../utils/nativeBridge';
+import {
+  getNativeDownloadUrls,
+  isGenuineNativeApp,
+  isPwaStandalone,
+  type NativeDownloadUrls,
+} from '../utils/nativeRuntime';
 
 export type InstallPlatform = 'android' | 'ios' | 'windows' | 'macos' | 'other';
 
@@ -89,31 +96,48 @@ function detectInstallEnvironment(): {
   };
 }
 
-function checkStandaloneInstalled(): boolean {
-  if (typeof window === 'undefined') return false;
-  const standaloneMedia =
-    typeof window.matchMedia === 'function' &&
-    (window.matchMedia('(display-mode: standalone)').matches ||
-      window.matchMedia('(display-mode: window-controls-overlay)').matches);
-  const iosStandalone =
-    (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-  return Boolean(standaloneMedia || iosStandalone);
-}
-
 export function usePWAInstall() {
   const env = useMemo(() => detectInstallEnvironment(), []);
+  const nativeDownloadUrls: NativeDownloadUrls = useMemo(() => getNativeDownloadUrls(), []);
+  const [nativeDetails, setNativeDetails] = useState<NativeRuntimeDetails>(() =>
+    getNativeRuntimeDetails()
+  );
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState<boolean>(() => checkStandaloneInstalled());
+  const [isPwaInstalled, setIsPwaInstalled] = useState<boolean>(() => isPwaStandalone());
   const [isSuggestionVisible, setIsSuggestionVisible] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
 
-  // Track standalone display mode & native browser install events
+  const isNativeApp = nativeDetails.isNativeApp || isGenuineNativeApp();
+  const isInstalled = isNativeApp || isPwaInstalled;
+
   useEffect(() => {
+    let active = true;
+    void initNativeBridge().then((details) => {
+      if (!active) return;
+      setNativeDetails(details);
+      if (details.isNativeApp) {
+        setIsSuggestionVisible(false);
+        setIsGuideOpen(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Track standalone browser display mode & browser install events (web only)
+  useEffect(() => {
+    if (isNativeApp) {
+      setIsSuggestionVisible(false);
+      setIsGuideOpen(false);
+      return;
+    }
+
     const syncStandalone = () => {
-      const standalone = checkStandaloneInstalled();
+      const standalone = isPwaStandalone();
       if (standalone) {
-        setIsInstalled(true);
+        setIsPwaInstalled(true);
         setIsSuggestionVisible(false);
         setIsGuideOpen(false);
       }
@@ -133,7 +157,7 @@ export function usePWAInstall() {
     };
 
     const handleAppInstalled = () => {
-      setIsInstalled(true);
+      setIsPwaInstalled(true);
       setDeferredPrompt(null);
       setIsSuggestionVisible(false);
       setIsGuideOpen(false);
@@ -149,9 +173,9 @@ export function usePWAInstall() {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
-  }, []);
+  }, [isNativeApp]);
 
-  // Smart, non-intrusive timing: only surface after initial dwell & respect dismissal cooldown
+  // Smart, non-intrusive timing on web browsers only (never shown in Capacitor or Tauri native apps)
   useEffect(() => {
     if (isInstalled) {
       setIsSuggestionVisible(false);
@@ -166,7 +190,6 @@ export function usePWAInstall() {
       return;
     }
 
-    // Only auto-suggest when native prompt is ready OR on platforms with direct browser install flows
     const hasPlatformInstallPath =
       Boolean(deferredPrompt) ||
       env.installPlatform === 'ios' ||
@@ -177,7 +200,7 @@ export function usePWAInstall() {
     if (!hasPlatformInstallPath) return;
 
     const timer = setTimeout(() => {
-      if (!checkStandaloneInstalled()) {
+      if (!isGenuineNativeApp() && !isPwaStandalone()) {
         setIsSuggestionVisible(true);
       }
     }, INITIAL_SUGGESTION_DELAY_MS);
@@ -204,7 +227,7 @@ export function usePWAInstall() {
         await deferredPrompt.prompt();
         const { outcome } = await deferredPrompt.userChoice;
         if (outcome === 'accepted') {
-          setIsInstalled(true);
+          setIsPwaInstalled(true);
           setDeferredPrompt(null);
           setIsSuggestionVisible(false);
           setIsGuideOpen(false);
@@ -212,7 +235,6 @@ export function usePWAInstall() {
           saveInstallState({ ...prev, installedAt: Date.now() });
           return true;
         }
-        // User cancelled the native browser sheet — hide suggestion without nagging
         setDeferredPrompt(null);
         dismissSuggestion();
         return false;
@@ -224,7 +246,6 @@ export function usePWAInstall() {
       }
     }
 
-    // Safari / manual install browsers: show clear platform-specific visual steps
     setIsSuggestionVisible(false);
     setIsGuideOpen(true);
     return false;
@@ -241,7 +262,14 @@ export function usePWAInstall() {
 
   return {
     isInstalled,
-    canPromptNatively: Boolean(deferredPrompt),
+    isNativeApp,
+    nativeVerified: nativeDetails.verified,
+    nativeRuntime: nativeDetails.runtime,
+    nativeAppId: nativeDetails.appId,
+    nativeVersion: nativeDetails.version,
+    isPwaStandalone: isPwaInstalled,
+    nativeDownloadUrls,
+    canPromptNatively: Boolean(deferredPrompt) && !isNativeApp,
     installPlatform: env.installPlatform,
     isIOSSafari: env.isIOSSafari,
     isMacSafari: env.isMacSafari,

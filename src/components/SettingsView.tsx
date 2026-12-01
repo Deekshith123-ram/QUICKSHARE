@@ -11,6 +11,8 @@ import type {
 import { isDirectoryPickerSupported } from '../utils/fileHelpers';
 import { PlatformIcon } from './DeviceIcon';
 
+import type { NativeRuntimeType } from '../utils/nativeRuntime';
+
 interface SettingsViewProps {
   settings: QuickShareSettings;
   platform: PlatformType;
@@ -28,6 +30,12 @@ interface SettingsViewProps {
   onResetSaveDirectory: () => void;
   onRequestNotifications: () => Promise<NotificationPermission | 'unsupported'>;
   pwaInstalled: boolean;
+  isNativeApp: boolean;
+  nativeVerified: boolean;
+  nativeRuntime: NativeRuntimeType;
+  nativeAppId?: string;
+  nativeVersion?: string;
+  isPwaStandalone: boolean;
   pwaCanPromptNatively: boolean;
   onInstallApp: () => Promise<boolean>;
   onOpenInstallGuide: () => void;
@@ -49,7 +57,12 @@ export function SettingsView({
   onChooseSaveDirectory,
   onResetSaveDirectory,
   onRequestNotifications,
-  pwaInstalled,
+  isNativeApp,
+  nativeVerified,
+  nativeRuntime,
+  nativeAppId,
+  nativeVersion,
+  isPwaStandalone,
   pwaCanPromptNatively,
   onInstallApp,
   onOpenInstallGuide,
@@ -181,19 +194,37 @@ export function SettingsView({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="max-w-lg">
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              App Installation
+              Application Runtime &amp; Installation
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-              {pwaInstalled
-                ? 'QuickShare is installed and running in its standalone app window with offline app-shell caching.'
-                : 'Install QuickShare on your device for one-tap launch from your home screen or desktop without browser bars.'}
+              {isNativeApp
+                ? nativeVerified
+                  ? `Running as an installed native OS application (${nativeRuntime}) · Package ID: ${nativeAppId || 'quickshare'} · v${nativeVersion || '2.1.0'}.`
+                  : `Running inside native application container (${nativeRuntime}).`
+                : isPwaStandalone
+                ? 'Running as a Browser Web Shortcut (PWA). This provides a standalone browser window, while native .apk/.ipa/.exe/.dmg installers use the Capacitor and Tauri targets.'
+                : 'Running in a web browser. Native OS packages are configured for Android, iOS, Windows, and macOS, or you can add a browser web shortcut.'}
             </p>
           </div>
 
-          {pwaInstalled ? (
+          {isNativeApp ? (
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#0D6E6E] dark:text-[#2DD4BF]">
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Installed · Standalone mode</span>
+              <span>{nativeVerified ? 'Verified Native OS App' : 'Native OS App'}</span>
+            </div>
+          ) : isPwaStandalone ? (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <CheckCircle2 className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0" aria-hidden="true" />
+                <span>Browser Web Shortcut</span>
+              </span>
+              <button
+                type="button"
+                onClick={onOpenInstallGuide}
+                className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-[#2A3444] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A212C] transition-colors whitespace-nowrap"
+              >
+                Native OS Packages
+              </button>
             </div>
           ) : (
             <div className="flex items-center gap-2">
@@ -204,7 +235,7 @@ export function SettingsView({
                   className="min-h-[40px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Install App</span>
+                  <span>Add Shortcut</span>
                 </button>
               ) : null}
               <button
@@ -212,7 +243,7 @@ export function SettingsView({
                 onClick={onOpenInstallGuide}
                 className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-[#2A3444] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A212C] transition-colors whitespace-nowrap"
               >
-                {pwaCanPromptNatively ? 'Install guide' : 'Install QuickShare'}
+                Native Apps &amp; Setup
               </button>
             </div>
           )}

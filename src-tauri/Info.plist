@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>QuickShare uses Bluetooth Low Energy to discover nearby QuickShare devices and exchange pairing handshakes.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>QuickShare uses your local Wi-Fi network for direct peer-to-peer file transfers.</string>
+</dict>
+</plist>

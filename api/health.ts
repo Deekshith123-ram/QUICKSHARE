@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { getRedisConfig, isRunningOnVercel } from './_lib/store.ts';
-import { sendJson } from './_lib/http.ts';
+import { handlePreflight, sendJson } from './_lib/http.ts';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  if (handlePreflight(req, res)) return;
+
   if (req.method && req.method !== 'GET' && req.method !== 'HEAD') {
     sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED', message: 'Use GET.' });
     return;

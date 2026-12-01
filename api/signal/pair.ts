@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import {
   extractBearerToken,
   handleApiError,
+  handlePreflight,
   readJsonBody,
   sendJson,
   verifyDeviceToken,
@@ -13,6 +14,8 @@ import {
 } from '../_lib/store.ts';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  if (handlePreflight(req, res)) return;
+
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED', message: 'Use POST.' });
     return;

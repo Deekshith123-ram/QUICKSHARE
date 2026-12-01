@@ -115,7 +115,25 @@ export class PayloadTooLargeError extends Error {
   code = 'PAYLOAD_TOO_LARGE';
 }
 
+export function applyCorsHeaders(res: ServerResponse): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+export function handlePreflight(req: IncomingMessage, res: ServerResponse): boolean {
+  applyCorsHeaders(res);
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return true;
+  }
+  return false;
+}
+
 export function sendJson(res: ServerResponse, statusCode: number, data: Record<string, unknown>): void {
+  applyCorsHeaders(res);
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
