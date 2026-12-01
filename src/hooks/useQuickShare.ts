@@ -167,17 +167,60 @@ async function detectWebRtcConnectionMethod(pc: RTCPeerConnection): Promise<Conn
   return 'webrtc-p2p';
 }
 
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+];
+
+const SESSION_RECOVERY_KEY = 'quickshare.sessionRecovery';
+
+interface SessionRecoveryState {
+  pairingCode: string;
+  pairedPeerIds: string[];
+}
+
+function loadSessionRecovery(): SessionRecoveryState {
+  if (typeof sessionStorage === 'undefined') {
+    return { pairingCode: '', pairedPeerIds: [] };
+  }
+  try {
+    const raw = sessionStorage.getItem(SESSION_RECOVERY_KEY);
+    if (!raw) return { pairingCode: '', pairedPeerIds: [] };
+    const parsed = JSON.parse(raw) as Partial<SessionRecoveryState>;
+    return {
+      pairingCode: typeof parsed.pairingCode === 'string' ? parsed.pairingCode : '',
+      pairedPeerIds: Array.isArray(parsed.pairedPeerIds)
+        ? parsed.pairedPeerIds.filter((id): id is string => typeof id === 'string')
+        : [],
+    };
+  } catch {
+    return { pairingCode: '', pairedPeerIds: [] };
+  }
+}
+
+function saveSessionRecovery(state: SessionRecoveryState): void {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(SESSION_RECOVERY_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function useQuickShare() {
   const deviceId = useMemo(() => getOrCreateDeviceId(), []);
   const platform = useMemo(() => detectPlatform(), []);
 
   const [settings, setSettings] = useState<QuickShareSettings>(() => loadSettings());
   const [wsConnected, setWsConnected] = useState(false);
+  const [signalingMode, setSignalingMode] = useState<
+    'connecting' | 'websocket' | 'serverless' | 'unavailable'
+  >('connecting');
+  const [relaySupported, setRelaySupported] = useState<boolean>(true);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [isScanning, setIsScanning] = useState(true);
-  const [pairingCode, setPairingCode] = useState('');
+  const [pairingCode, setPairingCode] = useState(() => loadSessionRecovery().pairingCode);
   const [rawPeers, setRawPeers] = useState<PeerDevice[]>([]);
   const [connectingPeerIds, setConnectingPeerIds] = useState<Set<string>>(new Set());
   const [trustedDevices, setTrustedDevices] = useState<TrustedDeviceRecord[]>(() => loadTrustedDevices());
@@ -206,6 +249,15 @@ export function useQuickShare() {
   );
 
   const wsRef = useRef<WebSocket | null>(null);
+  const signalingModeRef = useRef(signalingMode);
+  signalingModeRef.current = signalingMode;
+  const relaySupportedRef = useRef(relaySupported);
+  relaySupportedRef.current = relaySupported;
+  const sessionTokenRef = useRef<string | null>(null);
+  const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
+  const handleSignalMessageRef = useRef<(msg: Record<string, unknown>) => Promise<void>>(async () => {});
+  const reRegisterServerlessRef = useRef<(() => Promise<boolean>) | null>(null);
+
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -222,6 +274,12 @@ export function useQuickShare() {
   const sendControlsRef = useRef<Map<string, SendControl>>(new Map());
   const receiveSessionsRef = useRef<Map<string, ReceiveSession>>(new Map());
   const pendingPairCodeFromUrlRef = useRef<string | null>(null);
+
+  // Persist pairing state for seamless WebSocket/serverless reconnect recovery
+  useEffect(() => {
+    const pairedPeerIds = rawPeers.filter((p) => p.paired).map((p) => p.id);
+    saveSessionRecovery({ pairingCode, pairedPeerIds });
+  }, [pairingCode, rawPeers]);
 
   useEffect(() => {
     try {
@@ -302,6 +360,73 @@ export function useQuickShare() {
       ws.send(JSON.stringify(payload));
       return true;
     }
+
+    if (signalingModeRef.current === 'serverless' && sessionTokenRef.current) {
+      const msgType = typeof payload.type === 'string' ? payload.type : '';
+      if (msgType === 'transfer:relay-chunk') {
+        return false;
+      }
+
+      const token = sessionTokenRef.current;
+      let endpoint = '/api/signal/rtc';
+      if (
+        msgType === 'pair:by-code' ||
+        msgType === 'pair:request' ||
+        msgType === 'pair:respond' ||
+        msgType === 'pair:disconnect' ||
+        msgType === 'code:refresh'
+      ) {
+        endpoint = '/api/signal/pair';
+      } else if (msgType === 'device:update') {
+        endpoint = '/api/signal/heartbeat';
+      }
+
+      void fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      })
+        .then(async (res) => {
+          if (res.status === 401 || res.status === 404) {
+            if (res.status === 401) {
+              sessionTokenRef.current = null;
+            }
+            await reRegisterServerlessRef.current?.();
+            return;
+          }
+          const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+          if (!data) return;
+          if (endpoint === '/api/signal/heartbeat') {
+            if (Array.isArray(data.devices)) {
+              setRawPeers(data.devices as PeerDevice[]);
+            }
+            if (Array.isArray(data.events)) {
+              for (const evt of data.events) {
+                if (evt && typeof evt === 'object') {
+                  await handleSignalMessageRef.current(evt as Record<string, unknown>);
+                }
+              }
+            }
+            return;
+          }
+          if (data.offlineEvent && typeof data.offlineEvent === 'object') {
+            await handleSignalMessageRef.current(data.offlineEvent as Record<string, unknown>);
+            return;
+          }
+          if (typeof data.type === 'string') {
+            await handleSignalMessageRef.current(data);
+          }
+        })
+        .catch(() => {
+          // Network error handled by heartbeat reconnect cycle
+        });
+
+      return true;
+    }
+
     return false;
   }, []);
 
@@ -657,7 +782,7 @@ export function useQuickShare() {
       if (settingsRef.current.preferDirectP2P && typeof RTCPeerConnection !== 'undefined') {
         try {
           const pc = new RTCPeerConnection({
-            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+            iceServers: iceServersRef.current,
           });
           control.pc = pc;
           const dc = pc.createDataChannel('quickshare-transfer', { ordered: true });
@@ -688,7 +813,7 @@ export function useQuickShare() {
           });
 
           const channelReady = await new Promise<boolean>((resolve) => {
-            const timer = setTimeout(() => resolve(false), 3200);
+            const timer = setTimeout(() => resolve(false), 8000);
             dc.onopen = () => {
               clearTimeout(timer);
               resolve(true);
@@ -713,6 +838,27 @@ export function useQuickShare() {
             pc.close();
             control.pc = undefined;
             control.dc = undefined;
+            if (!relaySupportedRef.current) {
+              const errMsg =
+                'Direct peer-to-peer WebRTC connection could not be established across this network, and file relay is disabled on Vercel Serverless Functions.';
+              setConnectionError({
+                code: 'webrtc-failed',
+                title: 'Direct WebRTC connection blocked',
+                message: errMsg,
+                recoverySteps: [
+                  'Connect both devices to the same Wi-Fi network for direct local P2P transfer.',
+                  'To traverse strict mobile/corporate NATs, configure TURN_URL, TURN_USERNAME, and TURN_CREDENTIAL in Vercel environment variables.',
+                  'Or configure VITE_SIGNALING_WS_URL to point to a standalone WebSocket relay server.',
+                ],
+                severity: 'error',
+              });
+              updateActiveTransfer(transferId, (prev) => ({
+                ...prev,
+                status: 'failed',
+                errorMessage: errMsg,
+              }));
+              return;
+            }
             setConnectionError({
               code: 'relay-fallback',
               title: 'Using secure relay fallback',
@@ -726,9 +872,24 @@ export function useQuickShare() {
             });
           }
         } catch {
+          if (!relaySupportedRef.current) {
+            updateActiveTransfer(transferId, (prev) => ({
+              ...prev,
+              status: 'failed',
+              errorMessage: 'WebRTC peer connection failed and relay is unavailable in serverless mode.',
+            }));
+            return;
+          }
           transportMode = 'relay';
           connectionMethod = 'local-relay';
         }
+      } else if (!relaySupportedRef.current) {
+        updateActiveTransfer(transferId, (prev) => ({
+          ...prev,
+          status: 'failed',
+          errorMessage: 'Direct WebRTC DataChannel is required when hosted on Vercel Serverless.',
+        }));
+        return;
       }
 
       control.transportMode = transportMode;
@@ -950,23 +1111,637 @@ export function useQuickShare() {
     }
   }, [pairingCode, settings.deviceName, settings.discoverable]);
 
-  // WebSocket signaling lifecycle
+  // Unified Signaling Message Handler (shared by WebSocket & Vercel Serverless polling)
+  const handleSignalMessage = useCallback(
+    async (msg: Record<string, unknown>) => {
+      const type = typeof msg.type === 'string' ? msg.type : '';
+
+      if (type === 'device:registered') {
+        if (typeof msg.pairingCode === 'string') setPairingCode(msg.pairingCode);
+        if (Array.isArray(msg.devices)) setRawPeers(msg.devices as PeerDevice[]);
+        if (pendingPairCodeFromUrlRef.current) {
+          const code = pendingPairCodeFromUrlRef.current;
+          pendingPairCodeFromUrlRef.current = null;
+          sendWs({ type: 'pair:by-code', code });
+        }
+        return;
+      }
+
+      if (type === 'devices:list') {
+        if (Array.isArray(msg.devices)) setRawPeers(msg.devices as PeerDevice[]);
+        return;
+      }
+
+      if (type === 'code:updated') {
+        if (typeof msg.pairingCode === 'string') setPairingCode(msg.pairingCode);
+        return;
+      }
+
+      if (type === 'pair:error') {
+        setPairingError(typeof msg.message === 'string' ? msg.message : 'Pairing failed.');
+        setConnectingPeerIds(new Set());
+        return;
+      }
+
+      if (type === 'pair:timeout') {
+        const peerId = String(msg.peerId || '');
+        const peerName = String(msg.peerName || 'Device');
+        setConnectingPeerIds((prev) => {
+          const next = new Set(prev);
+          next.delete(peerId);
+          return next;
+        });
+        setConnectionError({
+          code: 'connection-timeout',
+          title: 'Connection request timed out',
+          message: `${peerName} did not respond to your connection request within 30 seconds.`,
+          recoverySteps: [
+            'Make sure QuickShare is open and visible on the other device.',
+            'Tap Connect again or use QR / 6-digit pairing.',
+          ],
+          severity: 'warning',
+        });
+        return;
+      }
+
+      if (type === 'pair:incoming') {
+        const peer = msg.peer as { id: string; name: string; platform: PlatformType } | undefined;
+        if (peer) {
+          setIncomingPairPrompt(peer);
+          if (settingsRef.current.notificationsEnabled) {
+            sendOSNotification(
+              'QuickShare: Connection request',
+              `${peer.name} (${peer.platform}) wants to connect`,
+              `qs-pair-${peer.id}`
+            );
+          }
+        }
+        return;
+      }
+
+      if (type === 'pair:confirmed') {
+        const peer = msg.peer as PeerDevice | undefined;
+        if (peer) {
+          setConnectingPeerIds((prev) => {
+            const next = new Set(prev);
+            next.delete(peer.id);
+            return next;
+          });
+          setPairingError(null);
+          setConnectionError(null);
+          setPairingMessage(`Connected to ${peer.name}`);
+          setSelectedRecipientId((prev) => prev || peer.id);
+          setRawPeers((prev) => {
+            const exists = prev.some((p) => p.id === peer.id);
+            if (exists) {
+              return prev.map((p) => (p.id === peer.id ? { ...p, ...peer, paired: true } : p));
+            }
+            return [{ ...peer, paired: true }, ...prev];
+          });
+          setTimeout(() => setPairingMessage(null), 4000);
+        }
+        return;
+      }
+
+      if (type === 'pair:declined') {
+        const peerId = String(msg.peerId || '');
+        const name = typeof msg.peerName === 'string' ? msg.peerName : 'Device';
+        setConnectingPeerIds((prev) => {
+          const next = new Set(prev);
+          next.delete(peerId);
+          return next;
+        });
+        setPairingError(`${name} rejected the connection request.`);
+        setConnectionError({
+          code: 'pairing-rejected',
+          title: 'Connection rejected',
+          message: `${name} declined the pairing request.`,
+          recoverySteps: [
+            'Verify with the other device user before sending another connection request.',
+            'You can also pair using the 6-digit code or QR code.',
+          ],
+          severity: 'warning',
+        });
+        return;
+      }
+
+      if (type === 'pair:disconnected' || type === 'peer:offline') {
+        const peerId = typeof msg.peerId === 'string' ? msg.peerId : '';
+        setConnectingPeerIds((prev) => {
+          const next = new Set(prev);
+          next.delete(peerId);
+          return next;
+        });
+        setSelectedRecipientId((prev) => (prev === peerId ? null : prev));
+        if (type === 'peer:offline') {
+          setConnectionError({
+            code: 'device-disconnected',
+            title: 'Device disconnected',
+            message: 'A connected device went offline or left QuickShare.',
+            recoverySteps: [
+              'Ensure QuickShare remains open on the other device.',
+              'Refresh Nearby Devices once the other device is back online.',
+            ],
+            severity: 'info',
+          });
+        }
+        return;
+      }
+
+      if (type === 'peer:online') {
+        const onlinePeerId = String(msg.peerId || '');
+        const onlinePeerName = String(msg.peerName || 'Nearby Device');
+        const onlinePeerPlatform = (msg.peerPlatform as PlatformType) || 'Web';
+        const bgCapable = typeof msg.backgroundCapable === 'boolean' ? msg.backgroundCapable : true;
+
+        if (onlinePeerId && bgCapable) {
+          const matching = pendingDeliveriesRef.current.filter((p) => p.targetPeerId === onlinePeerId);
+          for (const pending of matching) {
+            setPendingDeliveries((prev) => prev.filter((item) => item.id !== pending.id));
+            const transferId = crypto.randomUUID();
+            const totalBytes = pending.totalBytes;
+            const control: SendControl = {
+              transferId,
+              targetId: onlinePeerId,
+              targetName: onlinePeerName,
+              targetPlatform: onlinePeerPlatform,
+              items: [...pending.items],
+              metas: [...pending.files],
+              totalBytes,
+              startedAt: Date.now(),
+              paused: false,
+              cancelled: false,
+              transportMode: settingsRef.current.preferDirectP2P ? 'webrtc' : 'relay',
+              connectionMethod: settingsRef.current.preferDirectP2P ? 'webrtc-p2p' : 'local-relay',
+              resumeFromFileIndex: 0,
+              resumeFromOffset: 0,
+              bytesSentTotal: 0,
+            };
+            sendControlsRef.current.set(transferId, control);
+            upsertActiveTransfer({
+              transferId,
+              direction: 'send',
+              peerId: onlinePeerId,
+              peerName: onlinePeerName,
+              peerPlatform: onlinePeerPlatform,
+              files: pending.files,
+              currentFileIndex: 0,
+              currentFileProgress: 0,
+              bytesTransferred: 0,
+              totalBytes,
+              speedBytesPerSec: 0,
+              etaSeconds: null,
+              status: 'pending-approval',
+              transportMode: control.transportMode,
+              connectionMethod: control.connectionMethod,
+              startedAt: Date.now(),
+              completedFilesCount: 0,
+            });
+            sendWs({
+              type: 'transfer:offer',
+              targetId: onlinePeerId,
+              transferId,
+              files: pending.files,
+              totalBytes,
+            });
+          }
+        }
+        return;
+      }
+
+      if (type === 'transfer:offer') {
+        const transferId = String(msg.transferId || '');
+        const senderId = String(msg.senderId || '');
+        const senderName = String(msg.senderName || 'Nearby Device');
+        const senderPlatform = (msg.senderPlatform as PlatformType) || 'Web';
+        const senderPaired = Boolean(msg.senderPaired);
+        const senderTrusted = Boolean(msg.senderTrusted);
+        const files = Array.isArray(msg.files) ? (msg.files as TransferFileMeta[]) : [];
+        const totalBytes = Number(msg.totalBytes) || files.reduce((acc, f) => acc + f.size, 0);
+
+        const mode = settingsRef.current.receivingMode;
+        const bgAllowed = settingsRef.current.backgroundReceivingEnabled;
+
+        // Unknown devices must never silently deliver files
+        if (mode === 'trusted-only' && !senderTrusted) {
+          sendWs({
+            type: 'transfer:decline',
+            targetId: senderId,
+            transferId,
+            reason: 'Recipient only accepts files from trusted devices.',
+          });
+          return;
+        }
+
+        const offer: IncomingTransferOffer = {
+          transferId,
+          senderId,
+          senderName,
+          senderPlatform,
+          senderPaired,
+          senderTrusted,
+          files,
+          totalBytes,
+          receivedAt: Date.now(),
+        };
+
+        if (mode === 'trusted-auto' && senderTrusted && bgAllowed) {
+          await acceptIncomingOffer(offer);
+        } else {
+          setIncomingOffers((prev) =>
+            prev.some((o) => o.transferId === transferId) ? prev : [offer, ...prev]
+          );
+          if (settingsRef.current.notificationsEnabled) {
+            const summary = files.length === 1 ? `${files[0].name}` : `${files.length} files`;
+            sendOSNotification(
+              `QuickShare — Incoming from ${senderName}`,
+              `${summary} (${formatBytes(totalBytes)}) waiting for approval.`,
+              `qs-offer-${transferId}`,
+              () => {
+                // Focusing opens approval prompt immediately
+              }
+            );
+          }
+        }
+        return;
+      }
+
+      if (type === 'transfer:accept') {
+        const transferId = String(msg.transferId || '');
+        const control = sendControlsRef.current.get(transferId);
+        if (control && !control.cancelled) {
+          void streamFilesToPeer(control);
+        }
+        return;
+      }
+
+      if (type === 'transfer:decline') {
+        const transferId = String(msg.transferId || '');
+        const control = sendControlsRef.current.get(transferId);
+        if (control) {
+          control.cancelled = true;
+          updateActiveTransfer(transferId, (prev) => ({
+            ...prev,
+            status: 'declined',
+            errorMessage: 'Recipient declined the incoming files.',
+          }));
+          addHistoryEntry({
+            id: transferId,
+            direction: 'send',
+            peerName: control.targetName,
+            peerPlatform: control.targetPlatform,
+            files: control.metas.map((m) => ({
+              id: m.id,
+              name: m.name,
+              extension: m.extension,
+              size: m.size,
+              mimeType: m.mimeType,
+              category: m.category,
+            })),
+            totalBytes: control.totalBytes,
+            status: 'declined',
+            timestamp: Date.now(),
+            durationMs: Date.now() - control.startedAt,
+            transportMode: control.transportMode,
+          });
+        }
+        return;
+      }
+
+      if (type === 'transfer:cancel') {
+        const transferId = String(msg.transferId || '');
+        const sendCtrl = sendControlsRef.current.get(transferId);
+        if (sendCtrl) {
+          sendCtrl.cancelled = true;
+          sendCtrl.pc?.close();
+        }
+        const recvSess = receiveSessionsRef.current.get(transferId);
+        if (recvSess) {
+          recvSess.cancelled = true;
+          for (const f of recvSess.files) {
+            if (f.writable && !f.finalized) {
+              try {
+                await f.writable.abort();
+              } catch {
+                // Ignore abort errors
+              }
+            }
+          }
+          recvSess.pc?.close();
+          receiveSessionsRef.current.delete(transferId);
+        }
+        setIncomingOffers((prev) => prev.filter((o) => o.transferId !== transferId));
+        updateActiveTransfer(transferId, (prev) => ({
+          ...prev,
+          status: 'cancelled',
+        }));
+        return;
+      }
+
+      if (type === 'transfer:pause') {
+        const transferId = String(msg.transferId || '');
+        updateActiveTransfer(transferId, (prev) => ({ ...prev, status: 'paused' }));
+        return;
+      }
+
+      if (type === 'rtc:signal') {
+        const transferId = String(msg.transferId || '');
+        const signalType = String(msg.signalType || '');
+        const senderId = String(msg.senderId || '');
+
+        if (signalType === 'offer') {
+          const session = receiveSessionsRef.current.get(transferId);
+          if (!session || typeof RTCPeerConnection === 'undefined') return;
+          try {
+            const pc = new RTCPeerConnection({
+              iceServers: iceServersRef.current,
+            });
+            session.pc = pc;
+            pc.onicecandidate = (event) => {
+              if (event.candidate) {
+                sendWs({
+                  type: 'rtc:signal',
+                  targetId: senderId,
+                  transferId,
+                  signalType: 'candidate',
+                  candidate: event.candidate.toJSON(),
+                });
+              }
+            };
+            pc.ondatachannel = (event) => {
+              const dc = event.channel;
+              dc.binaryType = 'arraybuffer';
+              session.dc = dc;
+              dc.onopen = async () => {
+                session.connectionMethod = await detectWebRtcConnectionMethod(pc);
+              };
+              dc.onmessage = async (msgEvent) => {
+                if (msgEvent.data instanceof ArrayBuffer) {
+                  const { fileIndex, payload } = decodeChunkPacket(msgEvent.data);
+                  await handleIncomingChunk(
+                    transferId,
+                    fileIndex,
+                    payload,
+                    'webrtc',
+                    session.connectionMethod
+                  );
+                }
+              };
+            };
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            sendWs({
+              type: 'rtc:signal',
+              targetId: senderId,
+              transferId,
+              signalType: 'answer',
+              sdp: answer,
+            });
+          } catch {
+            // Relay fallback handles transfer if WebSocket node is attached
+          }
+        } else if (signalType === 'answer') {
+          const ctrl = sendControlsRef.current.get(transferId);
+          if (ctrl?.pc) {
+            try {
+              await ctrl.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
+            } catch {
+              // Ignore late answer
+            }
+          }
+        } else if (signalType === 'candidate') {
+          const ctrl = sendControlsRef.current.get(transferId);
+          const sess = receiveSessionsRef.current.get(transferId);
+          const pc = ctrl?.pc || sess?.pc;
+          if (pc && msg.candidate) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit));
+            } catch {
+              // Ignore stale ICE candidate
+            }
+          }
+        }
+        return;
+      }
+
+      if (type === 'transfer:relay-chunk') {
+        const transferId = String(msg.transferId || '');
+        const fileIndex = Number(msg.fileIndex) || 0;
+        const b64 = typeof msg.data === 'string' ? msg.data : '';
+        const payload = b64 ? base64ToUint8Array(b64) : new Uint8Array(0);
+        await handleIncomingChunk(transferId, fileIndex, payload, 'relay', 'local-relay');
+        return;
+      }
+
+      if (type === 'transfer:file-done') {
+        const transferId = String(msg.transferId || '');
+        const fileIndex = Number(msg.fileIndex) || 0;
+        const session = receiveSessionsRef.current.get(transferId);
+        if (session) {
+          await finalizeReceiveFile(session, fileIndex);
+        }
+        return;
+      }
+
+      if (type === 'transfer:complete') {
+        const transferId = String(msg.transferId || '');
+        await finishReceiveSession(transferId);
+        return;
+      }
+
+      if (type === 'transfer:peer-offline') {
+        const transferId = String(msg.transferId || '');
+        const ctrl = sendControlsRef.current.get(transferId);
+        if (ctrl && !ctrl.cancelled) {
+          setPendingDeliveries((prev) => [
+            {
+              id: transferId,
+              targetPeerId: ctrl.targetId,
+              targetPeerName: ctrl.targetName,
+              targetPeerPlatform: ctrl.targetPlatform,
+              items: ctrl.items,
+              files: ctrl.metas,
+              totalBytes: ctrl.totalBytes,
+              status: 'waiting-for-device',
+              reason: 'Receiving device is currently unavailable. Will retry automatically when reachable.',
+              createdAt: Date.now(),
+              lastAttemptAt: Date.now(),
+            },
+            ...prev.filter((p) => p.id !== transferId),
+          ]);
+          updateActiveTransfer(transferId, (prev) => ({
+            ...prev,
+            status: 'waiting-for-device',
+            errorMessage: 'Waiting for receiving device to become reachable.',
+          }));
+        } else if (transferId) {
+          updateActiveTransfer(transferId, (prev) => ({
+            ...prev,
+            status: 'failed',
+            errorMessage: 'Peer device went offline.',
+          }));
+        }
+      }
+    },
+    [
+      acceptIncomingOffer,
+      addHistoryEntry,
+      finalizeReceiveFile,
+      finishReceiveSession,
+      handleIncomingChunk,
+      sendWs,
+      streamFilesToPeer,
+      updateActiveTransfer,
+      upsertActiveTransfer,
+    ]
+  );
+
+  handleSignalMessageRef.current = handleSignalMessage;
+
+  // Dual-Transport Signaling Lifecycle (WebSocket with exponential backoff + Vercel Serverless coordination)
   useEffect(() => {
     let closed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let wsAttempt = 0;
 
-    const connect = () => {
+    const externalWsUrl = ((import.meta.env as Record<string, string | undefined>).VITE_SIGNALING_WS_URL || '').trim();
+
+    const registerServerless = async (): Promise<boolean> => {
+      if (closed) return false;
+      const recovery = loadSessionRecovery();
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (sessionTokenRef.current) {
+          headers.Authorization = `Bearer ${sessionTokenRef.current}`;
+        }
+        const res = await fetch('/api/signal/register', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            deviceId,
+            name: settingsRef.current.deviceName,
+            platform,
+            discoverable: settingsRef.current.discoverable,
+            backgroundCapable: settingsRef.current.backgroundReceivingEnabled,
+            trustedIds: trustedDevicesRef.current.map((d) => d.id),
+            previousPairingCode: recovery.pairingCode,
+            pairedPeerIds: recovery.pairedPeerIds,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+
+        if (res.status === 503 && data.error === 'SHARED_STORE_NOT_CONFIGURED') {
+          setSignalingMode('unavailable');
+          setWsConnected(false);
+          setIsScanning(false);
+          setConnectionError({
+            code: 'discovery-unavailable',
+            title: 'Vercel shared signaling store not configured',
+            message:
+              typeof data.message === 'string'
+                ? data.message
+                : 'Shared KV/Redis state is required for multi-instance Vercel coordination.',
+            recoverySteps: [
+              'In Vercel Project Settings -> Storage / Environment Variables, connect Vercel KV or Upstash Redis (KV_REST_API_URL and KV_REST_API_TOKEN).',
+              'Or set VITE_SIGNALING_WS_URL to point to a standalone QuickShare WebSocket server.',
+            ],
+            severity: 'error',
+          });
+          return false;
+        }
+
+        if (!res.ok) {
+          setWsConnected(false);
+          return false;
+        }
+
+        if (typeof data.sessionToken === 'string') {
+          sessionTokenRef.current = data.sessionToken;
+        }
+        setSignalingMode('serverless');
+        setRelaySupported(false);
+        setWsConnected(true);
+        setIsScanning(false);
+        setConnectionError((prev) => (prev?.code === 'discovery-unavailable' ? null : prev));
+        await handleSignalMessageRef.current(data);
+        return true;
+      } catch {
+        setWsConnected(false);
+        return false;
+      }
+    };
+
+    reRegisterServerlessRef.current = registerServerless;
+
+    const startServerlessLoop = () => {
       if (closed) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      const runPoll = async () => {
+        if (closed) return;
+        const intervalMs =
+          typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 5000 : 1500;
+        if (!sessionTokenRef.current) {
+          await registerServerless();
+        } else {
+          try {
+            const res = await fetch('/api/signal/heartbeat', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${sessionTokenRef.current}`,
+              },
+              body: JSON.stringify({}),
+            });
+            if (res.status === 404 || res.status === 401) {
+              if (res.status === 401) {
+                sessionTokenRef.current = null;
+              }
+              await registerServerless();
+            } else if (res.ok) {
+              const data = (await res.json()) as Record<string, unknown>;
+              setWsConnected(true);
+              if (typeof data.pairingCode === 'string') setPairingCode(data.pairingCode);
+              if (Array.isArray(data.devices)) setRawPeers(data.devices as PeerDevice[]);
+              if (Array.isArray(data.events)) {
+                for (const evt of data.events) {
+                  if (evt && typeof evt === 'object') {
+                    await handleSignalMessageRef.current(evt as Record<string, unknown>);
+                  }
+                }
+              }
+            }
+          } catch {
+            setWsConnected(false);
+          }
+        }
+        if (!closed) {
+          pollTimer = setTimeout(() => void runPoll(), intervalMs);
+        }
+      };
+
+      void registerServerless().then(() => {
+        if (!closed) {
+          pollTimer = setTimeout(() => void runPoll(), 1500);
+        }
+      });
+    };
+
+    const connectWebSocket = (wsUrl: string, allowServerlessFallback: boolean) => {
+      if (closed) return;
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {
+        wsAttempt = 0;
+        setSignalingMode('websocket');
+        setRelaySupported(true);
         setWsConnected(true);
         setIsScanning(true);
         setConnectionError((prev) => (prev?.code === 'discovery-unavailable' ? null : prev));
 
+        const recovery = loadSessionRecovery();
         ws.send(
           JSON.stringify({
             type: 'device:register',
@@ -976,6 +1751,8 @@ export function useQuickShare() {
             discoverable: settingsRef.current.discoverable,
             backgroundCapable: settingsRef.current.backgroundReceivingEnabled,
             trustedIds: trustedDevicesRef.current.map((d) => d.id),
+            previousPairingCode: recovery.pairingCode,
+            pairedPeerIds: recovery.pairedPeerIds,
           })
         );
         setTimeout(() => setIsScanning(false), 900);
@@ -988,486 +1765,29 @@ export function useQuickShare() {
         }, 25_000);
       };
 
-      ws.onmessage = async (event) => {
+      ws.onmessage = (event) => {
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(String(event.data));
         } catch {
           return;
         }
-
-        const type = typeof msg.type === 'string' ? msg.type : '';
-
-        if (type === 'device:registered') {
-          if (typeof msg.pairingCode === 'string') setPairingCode(msg.pairingCode);
-          if (Array.isArray(msg.devices)) setRawPeers(msg.devices as PeerDevice[]);
-          if (pendingPairCodeFromUrlRef.current) {
-            const code = pendingPairCodeFromUrlRef.current;
-            pendingPairCodeFromUrlRef.current = null;
-            ws.send(JSON.stringify({ type: 'pair:by-code', code }));
-          }
-          return;
-        }
-
-        if (type === 'devices:list') {
-          if (Array.isArray(msg.devices)) setRawPeers(msg.devices as PeerDevice[]);
-          return;
-        }
-
-        if (type === 'code:updated') {
-          if (typeof msg.pairingCode === 'string') setPairingCode(msg.pairingCode);
-          return;
-        }
-
-        if (type === 'pair:error') {
-          setPairingError(typeof msg.message === 'string' ? msg.message : 'Pairing failed.');
-          setConnectingPeerIds(new Set());
-          return;
-        }
-
-        if (type === 'pair:timeout') {
-          const peerId = String(msg.peerId || '');
-          const peerName = String(msg.peerName || 'Device');
-          setConnectingPeerIds((prev) => {
-            const next = new Set(prev);
-            next.delete(peerId);
-            return next;
-          });
-          setConnectionError({
-            code: 'connection-timeout',
-            title: 'Connection request timed out',
-            message: `${peerName} did not respond to your connection request within 30 seconds.`,
-            recoverySteps: [
-              'Make sure QuickShare is open and visible on the other device.',
-              'Tap Connect again or use QR / 6-digit pairing.',
-            ],
-            severity: 'warning',
-          });
-          return;
-        }
-
-        if (type === 'pair:incoming') {
-          const peer = msg.peer as { id: string; name: string; platform: PlatformType } | undefined;
-          if (peer) {
-            setIncomingPairPrompt(peer);
-            if (settingsRef.current.notificationsEnabled) {
-              sendOSNotification(
-                'QuickShare: Connection request',
-                `${peer.name} (${peer.platform}) wants to connect`,
-                `qs-pair-${peer.id}`
-              );
-            }
-          }
-          return;
-        }
-
-        if (type === 'pair:confirmed') {
-          const peer = msg.peer as PeerDevice | undefined;
-          if (peer) {
-            setConnectingPeerIds((prev) => {
-              const next = new Set(prev);
-              next.delete(peer.id);
-              return next;
-            });
-            setPairingError(null);
-            setConnectionError(null);
-            setPairingMessage(`Connected to ${peer.name}`);
-            setSelectedRecipientId((prev) => prev || peer.id);
-            setTimeout(() => setPairingMessage(null), 4000);
-          }
-          return;
-        }
-
-        if (type === 'pair:declined') {
-          const peerId = String(msg.peerId || '');
-          const name = typeof msg.peerName === 'string' ? msg.peerName : 'Device';
-          setConnectingPeerIds((prev) => {
-            const next = new Set(prev);
-            next.delete(peerId);
-            return next;
-          });
-          setPairingError(`${name} rejected the connection request.`);
-          setConnectionError({
-            code: 'pairing-rejected',
-            title: 'Connection rejected',
-            message: `${name} declined the pairing request.`,
-            recoverySteps: [
-              'Verify with the other device user before sending another connection request.',
-              'You can also pair using the 6-digit code or QR code.',
-            ],
-            severity: 'warning',
-          });
-          return;
-        }
-
-        if (type === 'pair:disconnected' || type === 'peer:offline') {
-          const peerId = typeof msg.peerId === 'string' ? msg.peerId : '';
-          setConnectingPeerIds((prev) => {
-            const next = new Set(prev);
-            next.delete(peerId);
-            return next;
-          });
-          setSelectedRecipientId((prev) => (prev === peerId ? null : prev));
-          if (type === 'peer:offline') {
-            setConnectionError({
-              code: 'device-disconnected',
-              title: 'Device disconnected',
-              message: 'A connected device went offline or left QuickShare.',
-              recoverySteps: [
-                'Ensure QuickShare remains open on the other device.',
-                'Refresh Nearby Devices once the other device is back online.',
-              ],
-              severity: 'info',
-            });
-          }
-          return;
-        }
-
-        if (type === 'peer:online') {
-          const onlinePeerId = String(msg.peerId || '');
-          const onlinePeerName = String(msg.peerName || 'Nearby Device');
-          const onlinePeerPlatform = (msg.peerPlatform as PlatformType) || 'Web';
-          const bgCapable = typeof msg.backgroundCapable === 'boolean' ? msg.backgroundCapable : true;
-
-          if (onlinePeerId && bgCapable) {
-            const matching = pendingDeliveriesRef.current.filter((p) => p.targetPeerId === onlinePeerId);
-            for (const pending of matching) {
-              setPendingDeliveries((prev) => prev.filter((item) => item.id !== pending.id));
-              const transferId = crypto.randomUUID();
-              const totalBytes = pending.totalBytes;
-              const control: SendControl = {
-                transferId,
-                targetId: onlinePeerId,
-                targetName: onlinePeerName,
-                targetPlatform: onlinePeerPlatform,
-                items: [...pending.items],
-                metas: [...pending.files],
-                totalBytes,
-                startedAt: Date.now(),
-                paused: false,
-                cancelled: false,
-                transportMode: settingsRef.current.preferDirectP2P ? 'webrtc' : 'relay',
-                connectionMethod: settingsRef.current.preferDirectP2P ? 'webrtc-p2p' : 'local-relay',
-                resumeFromFileIndex: 0,
-                resumeFromOffset: 0,
-                bytesSentTotal: 0,
-              };
-              sendControlsRef.current.set(transferId, control);
-              upsertActiveTransfer({
-                transferId,
-                direction: 'send',
-                peerId: onlinePeerId,
-                peerName: onlinePeerName,
-                peerPlatform: onlinePeerPlatform,
-                files: pending.files,
-                currentFileIndex: 0,
-                currentFileProgress: 0,
-                bytesTransferred: 0,
-                totalBytes,
-                speedBytesPerSec: 0,
-                etaSeconds: null,
-                status: 'pending-approval',
-                transportMode: control.transportMode,
-                connectionMethod: control.connectionMethod,
-                startedAt: Date.now(),
-                completedFilesCount: 0,
-              });
-              ws.send(
-                JSON.stringify({
-                  type: 'transfer:offer',
-                  targetId: onlinePeerId,
-                  transferId,
-                  files: pending.files,
-                  totalBytes,
-                })
-              );
-            }
-          }
-          return;
-        }
-
-        if (type === 'transfer:offer') {
-          const transferId = String(msg.transferId || '');
-          const senderId = String(msg.senderId || '');
-          const senderName = String(msg.senderName || 'Nearby Device');
-          const senderPlatform = (msg.senderPlatform as PlatformType) || 'Web';
-          const senderPaired = Boolean(msg.senderPaired);
-          const senderTrusted = Boolean(msg.senderTrusted);
-          const files = Array.isArray(msg.files) ? (msg.files as TransferFileMeta[]) : [];
-          const totalBytes = Number(msg.totalBytes) || files.reduce((acc, f) => acc + f.size, 0);
-
-          const mode = settingsRef.current.receivingMode;
-          const bgAllowed = settingsRef.current.backgroundReceivingEnabled;
-
-          // Unknown devices must never silently deliver files
-          if (mode === 'trusted-only' && !senderTrusted) {
-            ws.send(
-              JSON.stringify({
-                type: 'transfer:decline',
-                targetId: senderId,
-                transferId,
-                reason: 'Recipient only accepts files from trusted devices.',
-              })
-            );
-            return;
-          }
-
-          const offer: IncomingTransferOffer = {
-            transferId,
-            senderId,
-            senderName,
-            senderPlatform,
-            senderPaired,
-            senderTrusted,
-            files,
-            totalBytes,
-            receivedAt: Date.now(),
-          };
-
-          if (mode === 'trusted-auto' && senderTrusted && bgAllowed) {
-            await acceptIncomingOffer(offer);
-          } else {
-            setIncomingOffers((prev) => [offer, ...prev]);
-            if (settingsRef.current.notificationsEnabled) {
-              const summary = files.length === 1 ? `${files[0].name}` : `${files.length} files`;
-              sendOSNotification(
-                `QuickShare — Incoming from ${senderName}`,
-                `${summary} (${formatBytes(totalBytes)}) waiting for approval.`,
-                `qs-offer-${transferId}`,
-                () => {
-                  // Focusing opens approval prompt immediately
-                }
-              );
-            }
-          }
-          return;
-        }
-
-        if (type === 'transfer:accept') {
-          const transferId = String(msg.transferId || '');
-          const control = sendControlsRef.current.get(transferId);
-          if (control && !control.cancelled) {
-            void streamFilesToPeer(control);
-          }
-          return;
-        }
-
-        if (type === 'transfer:decline') {
-          const transferId = String(msg.transferId || '');
-          const control = sendControlsRef.current.get(transferId);
-          if (control) {
-            control.cancelled = true;
-            updateActiveTransfer(transferId, (prev) => ({
-              ...prev,
-              status: 'declined',
-              errorMessage: 'Recipient declined the incoming files.',
-            }));
-            addHistoryEntry({
-              id: transferId,
-              direction: 'send',
-              peerName: control.targetName,
-              peerPlatform: control.targetPlatform,
-              files: control.metas.map((m) => ({
-                id: m.id,
-                name: m.name,
-                extension: m.extension,
-                size: m.size,
-                mimeType: m.mimeType,
-                category: m.category,
-              })),
-              totalBytes: control.totalBytes,
-              status: 'declined',
-              timestamp: Date.now(),
-              durationMs: Date.now() - control.startedAt,
-              transportMode: control.transportMode,
-            });
-          }
-          return;
-        }
-
-        if (type === 'transfer:cancel') {
-          const transferId = String(msg.transferId || '');
-          const sendCtrl = sendControlsRef.current.get(transferId);
-          if (sendCtrl) {
-            sendCtrl.cancelled = true;
-            sendCtrl.pc?.close();
-          }
-          const recvSess = receiveSessionsRef.current.get(transferId);
-          if (recvSess) {
-            recvSess.cancelled = true;
-            for (const f of recvSess.files) {
-              if (f.writable && !f.finalized) {
-                try {
-                  await f.writable.abort();
-                } catch {
-                  // Ignore abort errors
-                }
-              }
-            }
-            recvSess.pc?.close();
-            receiveSessionsRef.current.delete(transferId);
-          }
-          setIncomingOffers((prev) => prev.filter((o) => o.transferId !== transferId));
-          updateActiveTransfer(transferId, (prev) => ({
-            ...prev,
-            status: 'cancelled',
-          }));
-          return;
-        }
-
-        if (type === 'transfer:pause') {
-          const transferId = String(msg.transferId || '');
-          updateActiveTransfer(transferId, (prev) => ({ ...prev, status: 'paused' }));
-          return;
-        }
-
-        if (type === 'rtc:signal') {
-          const transferId = String(msg.transferId || '');
-          const signalType = String(msg.signalType || '');
-          const senderId = String(msg.senderId || '');
-
-          if (signalType === 'offer') {
-            const session = receiveSessionsRef.current.get(transferId);
-            if (!session || typeof RTCPeerConnection === 'undefined') return;
-            try {
-              const pc = new RTCPeerConnection({
-                iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-              });
-              session.pc = pc;
-              pc.onicecandidate = (event) => {
-                if (event.candidate) {
-                  sendWs({
-                    type: 'rtc:signal',
-                    targetId: senderId,
-                    transferId,
-                    signalType: 'candidate',
-                    candidate: event.candidate.toJSON(),
-                  });
-                }
-              };
-              pc.ondatachannel = (event) => {
-                const dc = event.channel;
-                dc.binaryType = 'arraybuffer';
-                session.dc = dc;
-                dc.onopen = async () => {
-                  session.connectionMethod = await detectWebRtcConnectionMethod(pc);
-                };
-                dc.onmessage = async (msgEvent) => {
-                  if (msgEvent.data instanceof ArrayBuffer) {
-                    const { fileIndex, payload } = decodeChunkPacket(msgEvent.data);
-                    await handleIncomingChunk(
-                      transferId,
-                      fileIndex,
-                      payload,
-                      'webrtc',
-                      session.connectionMethod
-                    );
-                  }
-                };
-              };
-              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              sendWs({
-                type: 'rtc:signal',
-                targetId: senderId,
-                transferId,
-                signalType: 'answer',
-                sdp: answer,
-              });
-            } catch {
-              // Relay fallback handles transfer seamlessly
-            }
-          } else if (signalType === 'answer') {
-            const ctrl = sendControlsRef.current.get(transferId);
-            if (ctrl?.pc) {
-              try {
-                await ctrl.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
-              } catch {
-                // Ignore late answer
-              }
-            }
-          } else if (signalType === 'candidate') {
-            const ctrl = sendControlsRef.current.get(transferId);
-            const sess = receiveSessionsRef.current.get(transferId);
-            const pc = ctrl?.pc || sess?.pc;
-            if (pc && msg.candidate) {
-              try {
-                await pc.addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit));
-              } catch {
-                // Ignore stale ICE candidate
-              }
-            }
-          }
-          return;
-        }
-
-        if (type === 'transfer:relay-chunk') {
-          const transferId = String(msg.transferId || '');
-          const fileIndex = Number(msg.fileIndex) || 0;
-          const b64 = typeof msg.data === 'string' ? msg.data : '';
-          const payload = b64 ? base64ToUint8Array(b64) : new Uint8Array(0);
-          await handleIncomingChunk(transferId, fileIndex, payload, 'relay', 'local-relay');
-          return;
-        }
-
-        if (type === 'transfer:file-done') {
-          const transferId = String(msg.transferId || '');
-          const fileIndex = Number(msg.fileIndex) || 0;
-          const session = receiveSessionsRef.current.get(transferId);
-          if (session) {
-            await finalizeReceiveFile(session, fileIndex);
-          }
-          return;
-        }
-
-        if (type === 'transfer:complete') {
-          const transferId = String(msg.transferId || '');
-          await finishReceiveSession(transferId);
-          return;
-        }
-
-        if (type === 'transfer:peer-offline') {
-          const transferId = String(msg.transferId || '');
-          const ctrl = sendControlsRef.current.get(transferId);
-          if (ctrl && !ctrl.cancelled) {
-            setPendingDeliveries((prev) => [
-              {
-                id: transferId,
-                targetPeerId: ctrl.targetId,
-                targetPeerName: ctrl.targetName,
-                targetPeerPlatform: ctrl.targetPlatform,
-                items: ctrl.items,
-                files: ctrl.metas,
-                totalBytes: ctrl.totalBytes,
-                status: 'waiting-for-device',
-                reason: 'Receiving device is currently unavailable. Will retry automatically when reachable.',
-                createdAt: Date.now(),
-                lastAttemptAt: Date.now(),
-              },
-              ...prev.filter((p) => p.id !== transferId),
-            ]);
-            updateActiveTransfer(transferId, (prev) => ({
-              ...prev,
-              status: 'waiting-for-device',
-              errorMessage: 'Waiting for receiving device to become reachable.',
-            }));
-          } else if (transferId) {
-            updateActiveTransfer(transferId, (prev) => ({
-              ...prev,
-              status: 'failed',
-              errorMessage: 'Peer device went offline.',
-            }));
-          }
-        }
+        void handleSignalMessageRef.current(msg);
       };
 
       ws.onclose = () => {
         setWsConnected(false);
         if (pingTimer) clearInterval(pingTimer);
-        if (!closed) {
-          reconnectTimer = setTimeout(connect, 1800);
+        if (closed) return;
+
+        if (allowServerlessFallback && wsAttempt >= 1) {
+          startServerlessLoop();
+          return;
         }
+
+        const backoffMs = Math.min(15_000, 1200 * Math.pow(2, wsAttempt)) + Math.round(Math.random() * 400);
+        wsAttempt += 1;
+        reconnectTimer = setTimeout(() => connectWebSocket(wsUrl, allowServerlessFallback), backoffMs);
       };
 
       ws.onerror = () => {
@@ -1475,25 +1795,77 @@ export function useQuickShare() {
       };
     };
 
-    connect();
+    const bootstrap = async () => {
+      // Fetch STUN/TURN configuration without blocking startup
+      void fetch('/api/ice-servers')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { iceServers?: RTCIceServer[] } | null) => {
+          if (data && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+            iceServersRef.current = data.iceServers;
+          }
+        })
+        .catch(() => {
+          // Keep default Google STUN servers
+        });
+
+      let websocketSupported = true;
+      let isVercelRuntime = false;
+      try {
+        const healthRes = await fetch('/api/health');
+        if (healthRes.ok) {
+          const health = (await healthRes.json()) as {
+            runtime?: string;
+            websocketSupported?: boolean;
+          };
+          isVercelRuntime = health.runtime === 'vercel-serverless';
+          if (typeof health.websocketSupported === 'boolean') {
+            websocketSupported = health.websocketSupported;
+          }
+        }
+      } catch {
+        // Offline or local proxy starting
+      }
+
+      if (closed) return;
+
+      if (externalWsUrl) {
+        connectWebSocket(externalWsUrl, false);
+      } else if (isVercelRuntime || !websocketSupported) {
+        startServerlessLoop();
+      } else {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        connectWebSocket(`${protocol}//${window.location.host}/ws`, true);
+      }
+    };
+
+    const handleVisibilityOrOnline = () => {
+      if (closed) return;
+      if (
+        signalingModeRef.current === 'websocket' &&
+        (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)
+      ) {
+        wsAttempt = 0;
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        const wsUrl =
+          externalWsUrl || `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`;
+        connectWebSocket(wsUrl, !externalWsUrl);
+      }
+    };
+
+    window.addEventListener('online', handleVisibilityOrOnline);
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
+    void bootstrap();
+
     return () => {
       closed = true;
+      window.removeEventListener('online', handleVisibilityOrOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
       if (pingTimer) clearInterval(pingTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollTimer) clearTimeout(pollTimer);
       wsRef.current?.close();
     };
-  }, [
-    acceptIncomingOffer,
-    addHistoryEntry,
-    deviceId,
-    finalizeReceiveFile,
-    finishReceiveSession,
-    handleIncomingChunk,
-    platform,
-    sendWs,
-    streamFilesToPeer,
-    updateActiveTransfer,
-  ]);
+  }, [deviceId, platform]);
 
   // Merge connecting state cleanly into peers
   const peers = useMemo<PeerDevice[]>(() => {
@@ -2036,6 +2408,8 @@ export function useQuickShare() {
     settings,
     updateSettings,
     wsConnected,
+    signalingMode,
+    relaySupported,
     isOnline,
     isScanning,
     discoveryState,

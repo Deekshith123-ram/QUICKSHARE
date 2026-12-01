@@ -14,6 +14,8 @@ import { PlatformIcon } from './DeviceIcon';
 interface SettingsViewProps {
   settings: QuickShareSettings;
   platform: PlatformType;
+  signalingMode: 'connecting' | 'websocket' | 'serverless' | 'unavailable';
+  relaySupported: boolean;
   bluetoothStatus: BluetoothStatus;
   bluetoothDetail: string;
   trustedDevices: TrustedDeviceRecord[];
@@ -30,6 +32,8 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   platform,
+  signalingMode,
+  relaySupported,
   bluetoothStatus,
   bluetoothDetail,
   trustedDevices,
@@ -445,9 +449,23 @@ export function SettingsView({
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               QuickShare operates without mandatory accounts or cloud storage. Bluetooth LE is used solely for nearby
               QuickShare service discovery and handshake, while file payloads travel directly over Wi-Fi Direct, local
-              network sockets, or encrypted WebRTC DataChannels (with local relay fallback when NAT/firewalls require it).
-              Public STUN servers are only queried during internet-assisted WebRTC negotiation when peers are not on the
-              same subnet.
+              network sockets, or encrypted WebRTC DataChannels. File contents are never uploaded to Vercel Functions or
+              cloud storage.
+            </p>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Active coordination:{' '}
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                {signalingMode === 'websocket'
+                  ? 'WebSocket Signaling + Direct WebRTC (with local relay fallback)'
+                  : signalingMode === 'serverless'
+                  ? 'Vercel Shared-State Serverless Signaling + Direct WebRTC P2P only'
+                  : signalingMode === 'unavailable'
+                  ? 'Signaling store unconfigured'
+                  : 'Connecting...'}
+              </span>
+              {!relaySupported && signalingMode === 'serverless'
+                ? ' — For strict mobile/corporate NATs, configure TURN env vars or VITE_SIGNALING_WS_URL.'
+                : ''}
             </p>
           </div>
         </div>
@@ -457,7 +475,7 @@ export function SettingsView({
             <Lock className="w-3.5 h-3.5" aria-hidden="true" />
             <span>QuickShare · Universal Cross-Platform Sharing</span>
           </span>
-          <span className="font-mono tabular-nums">Release 2.0</span>
+          <span className="font-mono tabular-nums">Release 2.1</span>
         </div>
       </section>
     </div>

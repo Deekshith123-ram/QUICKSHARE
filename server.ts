@@ -4,6 +4,13 @@ import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
 import { WebSocketServer, WebSocket } from 'ws';
+import healthHandler from './api/health.ts';
+import iceServersHandler from './api/ice-servers.ts';
+import signalRegisterHandler from './api/signal/register.ts';
+import signalHeartbeatHandler from './api/signal/heartbeat.ts';
+import signalPairHandler from './api/signal/pair.ts';
+import signalRtcHandler from './api/signal/rtc.ts';
+import { sendJson } from './api/_lib/http.ts';
 
 type PlatformType = 'Android' | 'iPhone' | 'Windows' | 'Mac' | 'Linux' | 'Web';
 
@@ -80,11 +87,32 @@ async function startServer() {
   const server = http.createServer(app);
   const port = Number(process.env.PORT) || 3000;
 
-  app.use(express.json({ limit: '64kb' }));
-
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'QuickShare', timestamp: Date.now() });
+  app.all('/api/health', (req, res) => {
+    void healthHandler(req, res);
   });
+  app.all('/api/ice-servers', (req, res) => {
+    void iceServersHandler(req, res);
+  });
+  app.all('/api/signal/register', (req, res) => {
+    void signalRegisterHandler(req, res);
+  });
+  app.all('/api/signal/heartbeat', (req, res) => {
+    void signalHeartbeatHandler(req, res);
+  });
+  app.all('/api/signal/pair', (req, res) => {
+    void signalPairHandler(req, res);
+  });
+  app.all('/api/signal/rtc', (req, res) => {
+    void signalRtcHandler(req, res);
+  });
+  app.use('/api', (req, res) => {
+    sendJson(res, 404, {
+      error: 'NOT_FOUND',
+      message: `API route not found: ${req.originalUrl.split('?')[0]}`,
+    });
+  });
+
+  app.use(express.json({ limit: '64kb' }));
 
   const clients = new Map<string, ConnectedClient>();
   const codeToClientId = new Map<string, string>();
@@ -179,6 +207,8 @@ async function startServer() {
         const platform = sanitizePlatform(msg.platform);
         const discoverable = typeof msg.discoverable === 'boolean' ? msg.discoverable : true;
         const trustedIds = sanitizeIdArray(msg.trustedIds, 50);
+        const requestedPairedIds = sanitizeIdArray(msg.pairedPeerIds, 50);
+        const prevCodeCandidate = sanitizeText(msg.previousPairingCode, 16, '').replace(/\D/g, '');
         const signalStrength = sanitizeSignalStrength(msg.signalStrength);
         const backgroundCapable = typeof msg.backgroundCapable === 'boolean' ? msg.backgroundCapable : true;
 
@@ -191,12 +221,25 @@ async function startServer() {
         }
 
         const existingCodes = new Set(codeToClientId.keys());
-        const pairingCode = generatePairingCode(existingCodes);
+        let pairingCode = '';
+        if (
+          prevCodeCandidate.length === 6 &&
+          (!codeToClientId.has(prevCodeCandidate) || codeToClientId.get(prevCodeCandidate) === assignedId)
+        ) {
+          pairingCode = prevCodeCandidate;
+        } else {
+          pairingCode = generatePairingCode(existingCodes);
+        }
+
         const restoredPairs = existing ? existing.pairedWith : new Set<string>();
 
-        // Reconnect mutually trusted peers automatically without exposing unknown devices
+        // Reconnect mutually trusted or previously paired peers automatically
         for (const other of clients.values()) {
-          if (other.id !== assignedId && trustedIds.has(other.id) && other.trustedIds.has(assignedId)) {
+          if (other.id === assignedId) continue;
+          const mutuallyTrusted = trustedIds.has(other.id) && other.trustedIds.has(assignedId);
+          const previouslyPaired =
+            requestedPairedIds.has(other.id) && other.pairedWith.has(assignedId);
+          if (mutuallyTrusted || previouslyPaired) {
             restoredPairs.add(other.id);
             other.pairedWith.add(assignedId);
           }

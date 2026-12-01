@@ -172,6 +172,8 @@ export default function App() {
             <SettingsView
               settings={qs.settings}
               platform={qs.platform}
+              signalingMode={qs.signalingMode}
+              relaySupported={qs.relaySupported}
               bluetoothStatus={qs.bluetoothStatus}
               bluetoothDetail={qs.bluetoothDetail}
               trustedDevices={qs.trustedDevices}
