@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>QuickShare — Direct Device-to-Device File Sharing</title>
+    <meta name="description" content="Fast, private, direct device-to-device file sharing without accounts or cloud storage." />
+    <meta property="og:title" content="QuickShare — Direct Device-to-Device File Sharing" />
+    <meta property="og:description" content="Fast, private, direct device-to-device file sharing without accounts or cloud storage." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('quickshare.theme') || 'system';
+          var isDark =
+            pref === 'dark' ||
+            (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F6F7F9] text-slate-900 dark:bg-[#0B0E13] dark:text-slate-100 antialiased selection:bg-teal-600/15 selection:text-teal-700 dark:selection:bg-teal-400/20 dark:selection:text-teal-300">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

@@ -1,0 +1,6 @@
+{
+  "name": "QuickShare",
+  "description": "Fast, private, direct device-to-device file sharing without accounts or cloud storage.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,159 @@
+import { useState } from 'react';
+import { IncomingTransferModal } from './components/IncomingTransferModal';
+import { HomeView } from './components/HomeView';
+import { Navigation } from './components/Navigation';
+import { PairView } from './components/PairView';
+import { SettingsView } from './components/SettingsView';
+import { TransfersView } from './components/TransfersView';
+import { useQuickShare } from './hooks/useQuickShare';
+import { useTheme } from './hooks/useTheme';
+import type { ActiveTab, IncomingTransferOffer, PeerDevice } from './types/quickshare';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [focusedOffer, setFocusedOffer] = useState<IncomingTransferOffer | null>(null);
+
+  const qs = useQuickShare();
+  const { theme, setTheme } = useTheme(qs.settings.theme, (next) =>
+    qs.updateSettings({ theme: next })
+  );
+
+  const activeTransfersCount = qs.activeTransfers.filter(
+    (t) =>
+      t.status === 'pending-approval' ||
+      t.status === 'connecting' ||
+      t.status === 'transferring' ||
+      t.status === 'paused'
+  ).length;
+
+  const activeOfferModal = focusedOffer || qs.incomingOffers[0] || null;
+
+  const handleSelectPeerForSend = (peer: PeerDevice) => {
+    qs.setSelectedRecipientId(peer.id);
+    setActiveTab('home');
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F6F7F9] dark:bg-[#0B0E13] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
+      <Navigation
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        deviceName={qs.settings.deviceName}
+        platform={qs.platform}
+        discoveryState={qs.discoveryState}
+        activeTransfersCount={activeTransfersCount}
+        pendingOffersCount={qs.incomingOffers.length}
+        theme={theme}
+        onChangeTheme={setTheme}
+      />
+
+      <main className="flex-1 min-w-0">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 lg:py-8 pb-24 lg:pb-12">
+          {activeTab === 'home' ? (
+            <HomeView
+              deviceName={qs.settings.deviceName}
+              platform={qs.platform}
+              discoverabilityState={qs.discoverabilityState}
+              bluetoothStatus={qs.bluetoothStatus}
+              bluetoothDetail={qs.bluetoothDetail}
+              isScanning={qs.isScanning}
+              pairingCode={qs.pairingCode}
+              discoverable={qs.settings.discoverable}
+              peers={qs.peers}
+              connectedPeers={qs.connectedPeers}
+              selectedFiles={qs.selectedFiles}
+              selectedRecipientId={qs.selectedRecipientId}
+              activeTransfers={qs.activeTransfers}
+              incomingOffers={qs.incomingOffers}
+              history={qs.history}
+              saveDirectoryName={qs.saveDirectoryName}
+              connectionError={qs.connectionError}
+              onDismissConnectionError={qs.dismissConnectionError}
+              onScanNearby={qs.scanNearbyDevices}
+              onScanBluetooth={qs.scanBluetoothNearby}
+              onToggleDiscoverable={(next) => qs.updateSettings({ discoverable: next })}
+              onConnectPeer={qs.requestPairWithPeer}
+              onDisconnectPeer={qs.disconnectPeer}
+              onAddFiles={qs.addSelectedFiles}
+              onRemoveFile={qs.removeSelectedFile}
+              onClearFiles={qs.clearSelectedFiles}
+              onSelectRecipient={qs.setSelectedRecipientId}
+              onSendFiles={(peer) => {
+                qs.sendFilesToPeer(peer);
+              }}
+              onCancelTransfer={qs.cancelTransfer}
+              onPauseTransfer={qs.pauseTransfer}
+              onResumeTransfer={qs.resumeTransfer}
+              onRetryTransfer={qs.retryTransfer}
+              onDismissTransfer={qs.dismissTransfer}
+              onOpenOffer={(offer) => setFocusedOffer(offer)}
+              onChooseSaveDirectory={qs.chooseSaveDirectory}
+              onNavigateTab={setActiveTab}
+            />
+          ) : activeTab === 'pair' ? (
+            <PairView
+              deviceName={qs.settings.deviceName}
+              platform={qs.platform}
+              pairingCode={qs.pairingCode}
+              peers={qs.peers}
+              trustedDevices={qs.trustedDevices}
+              bluetoothStatus={qs.bluetoothStatus}
+              bluetoothDetail={qs.bluetoothDetail}
+              isScanning={qs.isScanning}
+              pairingError={qs.pairingError}
+              pairingMessage={qs.pairingMessage}
+              onClearFeedback={qs.clearPairingFeedback}
+              onRefreshCode={qs.refreshPairingCode}
+              onPairByCode={qs.pairWithCode}
+              onRequestPair={qs.requestPairWithPeer}
+              onDisconnectPeer={qs.disconnectPeer}
+              onForgetTrustedDevice={qs.forgetTrustedDevice}
+              onScanNearby={qs.scanNearbyDevices}
+              onScanBluetooth={qs.scanBluetoothNearby}
+              onSelectPeerForSend={handleSelectPeerForSend}
+            />
+          ) : activeTab === 'transfers' ? (
+            <TransfersView
+              history={qs.history}
+              onOpenFile={qs.openHistoryFile}
+              onRemoveEntry={qs.removeHistoryEntry}
+              onClearHistory={qs.clearHistory}
+            />
+          ) : (
+            <SettingsView
+              settings={qs.settings}
+              platform={qs.platform}
+              bluetoothStatus={qs.bluetoothStatus}
+              bluetoothDetail={qs.bluetoothDetail}
+              trustedDevices={qs.trustedDevices}
+              saveDirectoryName={qs.saveDirectoryName}
+              hasCustomSaveDirectory={qs.hasCustomSaveDirectory}
+              notificationPermission={qs.notificationPermission}
+              onUpdateSettings={qs.updateSettings}
+              onForgetTrustedDevice={qs.forgetTrustedDevice}
+              onChooseSaveDirectory={qs.chooseSaveDirectory}
+              onResetSaveDirectory={qs.resetSaveDirectory}
+              onRequestNotifications={qs.requestNotifications}
+            />
+          )}
+        </div>
+      </main>
+
+      <IncomingTransferModal
+        offer={activeOfferModal}
+        saveDirectoryName={qs.saveDirectoryName}
+        onChooseSaveDirectory={qs.chooseSaveDirectory}
+        onAccept={async (offer) => {
+          setFocusedOffer(null);
+          await qs.acceptIncomingOffer(offer);
+        }}
+        onDecline={(offer) => {
+          setFocusedOffer(null);
+          qs.declineIncomingOffer(offer);
+        }}
+        incomingPairPrompt={qs.incomingPairPrompt}
+        onRespondPair={qs.respondToPairPrompt}
+      />
+    </div>
+  );
+}
