@@ -1,30 +1,57 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IncomingTransferModal } from './components/IncomingTransferModal';
 import { HomeView } from './components/HomeView';
 import { Navigation } from './components/Navigation';
 import { PairView } from './components/PairView';
+import { ReceivedFileDetailModal } from './components/ReceivedFileDetailModal';
+import { ReceivedFilesView } from './components/ReceivedFilesView';
 import { SettingsView } from './components/SettingsView';
 import { TransfersView } from './components/TransfersView';
 import { useQuickShare } from './hooks/useQuickShare';
 import { useTheme } from './hooks/useTheme';
-import type { ActiveTab, IncomingTransferOffer, PeerDevice } from './types/quickshare';
+import type {
+  ActiveTab,
+  IncomingTransferOffer,
+  PeerDevice,
+  TransferHistoryEntry,
+} from './types/quickshare';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [focusedOffer, setFocusedOffer] = useState<IncomingTransferOffer | null>(null);
+  const [selectedReceivedModal, setSelectedReceivedModal] = useState<{
+    entry: TransferHistoryEntry;
+    fileId?: string;
+  } | null>(null);
 
   const qs = useQuickShare();
   const { theme, setTheme } = useTheme(qs.settings.theme, (next) =>
     qs.updateSettings({ theme: next })
   );
 
+  // Handle OS notification tap deep-link (?received=<transferId> or SW message)
+  useEffect(() => {
+    if (!qs.deepLinkedTransferId) return;
+    const match =
+      qs.history.find((h) => h.id === qs.deepLinkedTransferId && h.direction === 'receive') ||
+      qs.history.find((h) => h.direction === 'receive');
+    setActiveTab('received');
+    if (match) {
+      setSelectedReceivedModal({ entry: match });
+    }
+    qs.clearDeepLinkedTransfer();
+  }, [qs.clearDeepLinkedTransfer, qs.deepLinkedTransferId, qs.history]);
+
   const activeTransfersCount = qs.activeTransfers.filter(
     (t) =>
       t.status === 'pending-approval' ||
+      t.status === 'waiting-for-device' ||
       t.status === 'connecting' ||
       t.status === 'transferring' ||
       t.status === 'paused'
   ).length;
+
+  const receivedFilesCount = qs.history.filter((h) => h.direction === 'receive').length;
 
   const activeOfferModal = focusedOffer || qs.incomingOffers[0] || null;
 
@@ -43,6 +70,7 @@ export default function App() {
         discoveryState={qs.discoveryState}
         activeTransfersCount={activeTransfersCount}
         pendingOffersCount={qs.incomingOffers.length}
+        receivedFilesCount={receivedFilesCount}
         theme={theme}
         onChangeTheme={setTheme}
       />
@@ -59,11 +87,15 @@ export default function App() {
               isScanning={qs.isScanning}
               pairingCode={qs.pairingCode}
               discoverable={qs.settings.discoverable}
+              receivingMode={qs.settings.receivingMode}
+              backgroundReceivingEnabled={qs.settings.backgroundReceivingEnabled}
               peers={qs.peers}
               connectedPeers={qs.connectedPeers}
+              trustedDevices={qs.trustedDevices}
               selectedFiles={qs.selectedFiles}
               selectedRecipientId={qs.selectedRecipientId}
               activeTransfers={qs.activeTransfers}
+              pendingDeliveries={qs.pendingDeliveries}
               incomingOffers={qs.incomingOffers}
               history={qs.history}
               saveDirectoryName={qs.saveDirectoryName}
@@ -81,6 +113,11 @@ export default function App() {
               onSendFiles={(peer) => {
                 qs.sendFilesToPeer(peer);
               }}
+              onQueuePendingDelivery={(target) => {
+                qs.queuePendingDelivery(target);
+              }}
+              onRetryPendingDelivery={qs.retryPendingDelivery}
+              onCancelPendingDelivery={qs.cancelPendingDelivery}
               onCancelTransfer={qs.cancelTransfer}
               onPauseTransfer={qs.pauseTransfer}
               onResumeTransfer={qs.resumeTransfer}
@@ -89,6 +126,18 @@ export default function App() {
               onOpenOffer={(offer) => setFocusedOffer(offer)}
               onChooseSaveDirectory={qs.chooseSaveDirectory}
               onNavigateTab={setActiveTab}
+            />
+          ) : activeTab === 'received' ? (
+            <ReceivedFilesView
+              history={qs.history}
+              incomingOffers={qs.incomingOffers}
+              saveDirectoryName={qs.saveDirectoryName}
+              getFileBlob={qs.getFileBlob}
+              onSelectReceivedEntry={(entry, fileId) =>
+                setSelectedReceivedModal({ entry, fileId })
+              }
+              onOpenOffer={(offer) => setFocusedOffer(offer)}
+              onRemoveEntry={qs.removeHistoryEntry}
             />
           ) : activeTab === 'pair' ? (
             <PairView
@@ -153,6 +202,14 @@ export default function App() {
         }}
         incomingPairPrompt={qs.incomingPairPrompt}
         onRespondPair={qs.respondToPairPrompt}
+      />
+
+      <ReceivedFileDetailModal
+        entry={selectedReceivedModal?.entry || null}
+        selectedFileId={selectedReceivedModal?.fileId}
+        getFileBlob={qs.getFileBlob}
+        onRemoveEntry={qs.removeHistoryEntry}
+        onClose={() => setSelectedReceivedModal(null)}
       />
     </div>
   );

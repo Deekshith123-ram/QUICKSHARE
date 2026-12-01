@@ -38,6 +38,8 @@ export function TransferProgressCard({
     switch (transfer.status) {
       case 'pending-approval':
         return 'Waiting for recipient approval';
+      case 'waiting-for-device':
+        return 'Waiting for receiving device';
       case 'connecting':
         return 'Establishing direct connection';
       case 'transferring':

@@ -18,6 +18,7 @@ interface ConnectedClient {
   pairedWith: Set<string>;
   trustedIds: Set<string>;
   lastSeen: number;
+  backgroundCapable: boolean;
   signalStrength?: number;
   discoverySource: 'local-network' | 'bluetooth' | 'pairing-code';
 }
@@ -133,6 +134,7 @@ async function startServer() {
         connectedAt: peer.connectedAt,
         paired: isPaired,
         trusted: isMutuallyTrusted,
+        backgroundCapable: peer.backgroundCapable,
         connectionStatus: isPaired ? 'connected' : 'available',
         discoverySource: peer.discoverySource,
       };
@@ -178,6 +180,7 @@ async function startServer() {
         const discoverable = typeof msg.discoverable === 'boolean' ? msg.discoverable : true;
         const trustedIds = sanitizeIdArray(msg.trustedIds, 50);
         const signalStrength = sanitizeSignalStrength(msg.signalStrength);
+        const backgroundCapable = typeof msg.backgroundCapable === 'boolean' ? msg.backgroundCapable : true;
 
         const existing = clients.get(assignedId);
         if (existing) {
@@ -210,6 +213,7 @@ async function startServer() {
           pairedWith: restoredPairs,
           trustedIds,
           lastSeen: Date.now(),
+          backgroundCapable,
           signalStrength,
           discoverySource: 'local-network',
         };
@@ -224,6 +228,19 @@ async function startServer() {
           pairingCode,
           devices: serializePeersFor(assignedId),
         });
+
+        // Notify peers that this device is reachable for any pending deliveries
+        for (const peer of clients.values()) {
+          if (peer.id !== assignedId) {
+            safeSend(peer.ws, {
+              type: 'peer:online',
+              peerId: assignedId,
+              peerName: name,
+              peerPlatform: platform,
+              backgroundCapable,
+            });
+          }
+        }
 
         broadcastDeviceDirectory();
         return;
@@ -248,6 +265,9 @@ async function startServer() {
         }
         if (msg.trustedIds !== undefined) {
           sender.trustedIds = sanitizeIdArray(msg.trustedIds, 50);
+        }
+        if (typeof msg.backgroundCapable === 'boolean') {
+          sender.backgroundCapable = msg.backgroundCapable;
         }
         if (msg.signalStrength !== undefined) {
           sender.signalStrength = sanitizeSignalStrength(msg.signalStrength);
@@ -528,6 +548,7 @@ async function startServer() {
           senderName: sender.name,
           senderPlatform: sender.platform,
           senderPaired: target.pairedWith.has(sender.id),
+          senderTrusted: target.trustedIds.has(sender.id) && sender.trustedIds.has(target.id),
         });
         return;
       }

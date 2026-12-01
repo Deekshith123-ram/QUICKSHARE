@@ -187,27 +187,109 @@ export function isNotificationSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
+export async function registerQuickShareServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    return reg;
+  } catch {
+    return null;
+  }
+}
+
 export async function requestOSNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
   if (!isNotificationSupported()) return 'unsupported';
-  if (Notification.permission === 'granted') return 'granted';
+  if (Notification.permission === 'granted') {
+    await registerQuickShareServiceWorker();
+    return 'granted';
+  }
   try {
-    return await Notification.requestPermission();
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      await registerQuickShareServiceWorker();
+    }
+    return perm;
   } catch {
     return Notification.permission;
   }
 }
 
-export function sendOSNotification(title: string, body: string, tag?: string): void {
+export function sendOSNotification(
+  title: string,
+  body: string,
+  tag?: string,
+  onClick?: () => void,
+  transferId?: string
+): void {
   if (!isNotificationSupported()) return;
   if (Notification.permission !== 'granted') return;
+
+  const tryServiceWorker = async () => {
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg =
+          (await navigator.serviceWorker.getRegistration('/')) ||
+          (await registerQuickShareServiceWorker());
+        if (reg && typeof reg.showNotification === 'function') {
+          await reg.showNotification(title, {
+            body,
+            tag,
+            data: { transferId: transferId || '' },
+            requireInteraction: false,
+          });
+          return true;
+        }
+      } catch {
+        // Fallback to standard Window Notification
+      }
+    }
+    return false;
+  };
+
+  void tryServiceWorker().then((shownViaSw) => {
+    if (shownViaSw) return;
+    try {
+      const notif = new Notification(title, {
+        body,
+        tag,
+        silent: false,
+      });
+      notif.onclick = () => {
+        try {
+          window.focus();
+        } catch {
+          // Ignore focus restriction
+        }
+        onClick?.();
+        notif.close();
+      };
+    } catch {
+      // Ignore restricted browser contexts
+    }
+  });
+}
+
+export function isWebShareFilesSupported(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+}
+
+export async function shareFileNatively(blob: Blob, filename: string, mimeType: string): Promise<'shared' | 'cancelled' | 'unsupported'> {
+  if (!isWebShareFilesSupported()) return 'unsupported';
   try {
-    new Notification(title, {
-      body,
-      tag,
-      silent: false,
+    const file = new File([blob], filename, { type: mimeType || blob.type || 'application/octet-stream' });
+    if (!navigator.canShare({ files: [file] })) {
+      return 'unsupported';
+    }
+    await navigator.share({
+      title: filename,
+      files: [file],
     });
-  } catch {
-    // Ignore restricted environments (e.g., iOS Safari non-PWA context)
+    return 'shared';
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return 'cancelled';
+    }
+    return 'unsupported';
   }
 }
 

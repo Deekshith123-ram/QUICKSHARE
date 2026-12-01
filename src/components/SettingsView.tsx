@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Bell, Bluetooth, FolderOpen, Lock, Monitor, Moon, Shield, Sun, Trash2 } from 'lucide-react';
+import { Bell, Bluetooth, FolderOpen, Inbox, Lock, Monitor, Moon, Shield, Sun, Trash2 } from 'lucide-react';
 import type {
   BluetoothStatus,
   PlatformType,
   QuickShareSettings,
+  ReceivingMode,
   ThemePreference,
   TrustedDeviceRecord,
 } from '../types/quickshare';
@@ -295,31 +296,108 @@ export function SettingsView({
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 flex items-center justify-between gap-4">
-          <div className="max-w-md">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Auto-accept files from connected devices
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Automatically accept incoming files only after you have explicitly approved the device connection.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.autoAcceptFromPaired}
-            aria-label="Toggle auto accept from paired devices"
-            onClick={() => onUpdateSettings({ autoAcceptFromPaired: !settings.autoAcceptFromPaired })}
-            className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
-              settings.autoAcceptFromPaired ? 'bg-[#0D6E6E] dark:bg-[#14B8A6]' : 'bg-slate-300 dark:bg-slate-700'
-            }`}
-          >
-            <span
-              className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                settings.autoAcceptFromPaired ? 'translate-x-6' : 'translate-x-1'
+        <div className="p-5 sm:p-6 space-y-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="max-w-lg">
+              <div className="flex items-center gap-2">
+                <Inbox className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF]" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Background Receiving & Privacy Rule
+                </h3>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                Control who can send files and whether trusted devices can deliver automatically when QuickShare is
+                running in the background. Unknown devices never receive silent approval.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.backgroundReceivingEnabled}
+              aria-label="Enable background receiving where supported"
+              onClick={() =>
+                onUpdateSettings({ backgroundReceivingEnabled: !settings.backgroundReceivingEnabled })
+              }
+              className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                settings.backgroundReceivingEnabled
+                  ? 'bg-[#0D6E6E] dark:bg-[#14B8A6]'
+                  : 'bg-slate-300 dark:bg-slate-700'
               }`}
-            />
-          </button>
+            >
+              <span
+                className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                  settings.backgroundReceivingEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 pt-1">
+            {(
+              [
+                {
+                  value: 'ask' as ReceivingMode,
+                  title: 'Ask before accepting files',
+                  desc: 'Show an incoming request prompt and OS notification before saving any file.',
+                },
+                {
+                  value: 'trusted-auto' as ReceivingMode,
+                  title: 'Automatically accept files from trusted devices',
+                  desc: 'Trusted devices deliver automatically when background receiving is enabled; unknown senders still require approval.',
+                },
+                {
+                  value: 'trusted-only' as ReceivingMode,
+                  title: 'Receive only from trusted devices',
+                  desc: 'Reject incoming file offers from untrusted devices while prompting for paired devices.',
+                },
+              ]
+            ).map((option) => {
+              const selected = settings.receivingMode === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      receivingMode: option.value,
+                      autoAcceptFromPaired: option.value === 'trusted-auto',
+                    })
+                  }
+                  className={`w-full text-left px-4 py-3 rounded-xl border transition-colors ${
+                    selected
+                      ? 'border-[#0D6E6E] bg-[#0D6E6E]/8 dark:border-[#14B8A6] dark:bg-[#14B8A6]/12'
+                      : 'border-slate-200 dark:border-[#2A3444] hover:bg-slate-50 dark:hover:bg-[#1A212C]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {option.title}
+                    </span>
+                    <span
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        selected
+                          ? 'border-[#0D6E6E] dark:border-[#14B8A6]'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}
+                    >
+                      {selected ? (
+                        <span className="w-2 h-2 rounded-full bg-[#0D6E6E] dark:bg-[#14B8A6]" />
+                      ) : null}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {option.desc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            OS capability note: Windows, macOS, and Android foreground services support local background receiving while
+            QuickShare runs minimized. iOS restricts persistent local sockets when fully closed unless woken via APNs
+            (which requires internet connectivity). In web browsers, keep the QuickShare tab open or minimized.
+          </p>
         </div>
       </section>
 

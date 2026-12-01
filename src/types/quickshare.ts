@@ -31,6 +31,8 @@ export type ConnectionMethod =
   | 'webrtc-p2p'
   | 'local-relay';
 
+export type ReceivingMode = 'ask' | 'trusted-auto' | 'trusted-only';
+
 export type FileCategory =
   | 'image'
   | 'video'
@@ -58,9 +60,10 @@ export interface PeerDevice {
   pairingCode?: string;
   paired?: boolean;
   trusted?: boolean;
+  backgroundCapable?: boolean;
   connectionStatus: 'available' | 'connecting' | 'connected' | 'disconnected';
   connectionMethod?: ConnectionMethod;
-  signalStrength?: number; // Populated only when real BLE RSSI / native proximity is reported
+  signalStrength?: number;
   discoverySource?: 'local-network' | 'bluetooth' | 'pairing-code';
 }
 
@@ -109,6 +112,7 @@ export type TransferDirection = 'send' | 'receive';
 
 export type TransferStatus =
   | 'pending-approval'
+  | 'waiting-for-device'
   | 'connecting'
   | 'transferring'
   | 'paused'
@@ -142,12 +146,27 @@ export interface ActiveTransfer {
   savedFileNames?: string[];
 }
 
+export interface PendingDelivery {
+  id: string;
+  targetPeerId: string;
+  targetPeerName: string;
+  targetPeerPlatform: PlatformType;
+  items: SelectedFileItem[];
+  files: TransferFileMeta[];
+  totalBytes: number;
+  status: 'waiting-for-device' | 'retrying';
+  reason: string;
+  createdAt: number;
+  lastAttemptAt: number;
+}
+
 export interface IncomingTransferOffer {
   transferId: string;
   senderId: string;
   senderName: string;
   senderPlatform: PlatformType;
   senderPaired: boolean;
+  senderTrusted: boolean;
   files: TransferFileMeta[];
   totalBytes: number;
   receivedAt: number;
@@ -173,6 +192,7 @@ export interface TransferHistoryEntry {
   timestamp: number;
   durationMs: number;
   transportMode: TransportMode;
+  saveLocation?: string;
   errorMessage?: string;
 }
 
@@ -181,9 +201,11 @@ export interface QuickShareSettings {
   theme: ThemePreference;
   discoverable: boolean;
   autoAcceptFromPaired: boolean;
+  receivingMode: ReceivingMode;
+  backgroundReceivingEnabled: boolean;
   notificationsEnabled: boolean;
   preferDirectP2P: boolean;
   bluetoothDiscoveryEnabled: boolean;
 }
 
-export type ActiveTab = 'home' | 'pair' | 'transfers' | 'settings';
+export type ActiveTab = 'home' | 'received' | 'pair' | 'transfers' | 'settings';

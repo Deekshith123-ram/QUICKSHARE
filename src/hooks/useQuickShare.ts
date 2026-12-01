@@ -8,6 +8,7 @@ import type {
   IncomingTransferOffer,
   PeerDevice,
   PlatformType,
+  PendingDelivery,
   QuickShareError,
   QuickShareSettings,
   SelectedFileItem,
@@ -24,8 +25,10 @@ import {
 import {
   detectPlatform,
   DirectoryHandleLike,
+  formatBytes,
   listDirectoryFilenames,
   pickSaveDirectory,
+  registerQuickShareServiceWorker,
   requestOSNotificationPermission,
   resolveUniqueFilename,
   sendOSNotification,
@@ -192,6 +195,8 @@ export function useQuickShare() {
 
   const [incomingOffers, setIncomingOffers] = useState<IncomingTransferOffer[]>([]);
   const [activeTransfers, setActiveTransfers] = useState<ActiveTransfer[]>([]);
+  const [pendingDeliveries, setPendingDeliveries] = useState<PendingDelivery[]>([]);
+  const [deepLinkedTransferId, setDeepLinkedTransferId] = useState<string | null>(null);
   const [history, setHistory] = useState<TransferHistoryEntry[]>(() => loadHistory());
 
   const [saveDirectoryHandle, setSaveDirectoryHandle] = useState<DirectoryHandleLike | null>(null);
@@ -210,6 +215,9 @@ export function useQuickShare() {
   const saveDirectoryRef = useRef(saveDirectoryHandle);
   saveDirectoryRef.current = saveDirectoryHandle;
 
+  const pendingDeliveriesRef = useRef<PendingDelivery[]>([]);
+  pendingDeliveriesRef.current = pendingDeliveries;
+
   const knownFilenamesRef = useRef<Set<string>>(loadReceivedFilenames());
   const sendControlsRef = useRef<Map<string, SendControl>>(new Map());
   const receiveSessionsRef = useRef<Map<string, ReceiveSession>>(new Map());
@@ -224,8 +232,28 @@ export function useQuickShare() {
         url.searchParams.delete('pair');
         window.history.replaceState({}, '', url.pathname + url.search + url.hash);
       }
+      const receivedId = url.searchParams.get('received');
+      if (receivedId) {
+        setDeepLinkedTransferId(receivedId);
+        url.searchParams.delete('received');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
     } catch {
       // Ignore URL parsing errors
+    }
+
+    void registerQuickShareServiceWorker();
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const onSwMessage = (event: MessageEvent) => {
+        const data = event.data as { type?: string; transferId?: string } | undefined;
+        if (data?.type === 'quickshare:open-received') {
+          setDeepLinkedTransferId(data.transferId || 'latest');
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+      return () => {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      };
     }
   }, []);
 
@@ -473,14 +501,23 @@ export function useQuickShare() {
         timestamp: Date.now(),
         durationMs,
         transportMode: session.transportMode,
+        saveLocation: saveDirectoryRef.current ? saveDirectoryRef.current.name : 'Browser Downloads folder',
       });
 
-      if (settingsRef.current.notificationsEnabled) {
-        const label = session.files.length === 1 ? session.files[0].uniqueName : `${session.files.length} files`;
+      // Fire genuine OS notification ONLY after the file is completely received and saved
+      if (settingsRef.current.notificationsEnabled && session.bytesReceived >= session.totalBytes) {
+        const primaryName =
+          session.files.length === 1
+            ? session.files[0].uniqueName
+            : `${session.files[0].uniqueName} (+${session.files.length - 1} more)`;
+        const title = session.files.length === 1 ? 'QuickShare — File received' : 'QuickShare — Files received';
+        const body = `From: ${session.senderName}\nFile: ${primaryName}\nSize: ${formatBytes(session.totalBytes)}\nTap to view or save.`;
         sendOSNotification(
-          'QuickShare: Transfer complete',
-          `Received ${label} from ${session.senderName}`,
-          `qs-done-${transferId}`
+          title,
+          body,
+          `qs-done-${transferId}`,
+          () => setDeepLinkedTransferId(transferId),
+          transferId
         );
       }
 
@@ -937,6 +974,7 @@ export function useQuickShare() {
             name: settingsRef.current.deviceName,
             platform,
             discoverable: settingsRef.current.discoverable,
+            backgroundCapable: settingsRef.current.backgroundReceivingEnabled,
             trustedIds: trustedDevicesRef.current.map((d) => d.id),
           })
         );
@@ -1085,14 +1123,94 @@ export function useQuickShare() {
           return;
         }
 
+        if (type === 'peer:online') {
+          const onlinePeerId = String(msg.peerId || '');
+          const onlinePeerName = String(msg.peerName || 'Nearby Device');
+          const onlinePeerPlatform = (msg.peerPlatform as PlatformType) || 'Web';
+          const bgCapable = typeof msg.backgroundCapable === 'boolean' ? msg.backgroundCapable : true;
+
+          if (onlinePeerId && bgCapable) {
+            const matching = pendingDeliveriesRef.current.filter((p) => p.targetPeerId === onlinePeerId);
+            for (const pending of matching) {
+              setPendingDeliveries((prev) => prev.filter((item) => item.id !== pending.id));
+              const transferId = crypto.randomUUID();
+              const totalBytes = pending.totalBytes;
+              const control: SendControl = {
+                transferId,
+                targetId: onlinePeerId,
+                targetName: onlinePeerName,
+                targetPlatform: onlinePeerPlatform,
+                items: [...pending.items],
+                metas: [...pending.files],
+                totalBytes,
+                startedAt: Date.now(),
+                paused: false,
+                cancelled: false,
+                transportMode: settingsRef.current.preferDirectP2P ? 'webrtc' : 'relay',
+                connectionMethod: settingsRef.current.preferDirectP2P ? 'webrtc-p2p' : 'local-relay',
+                resumeFromFileIndex: 0,
+                resumeFromOffset: 0,
+                bytesSentTotal: 0,
+              };
+              sendControlsRef.current.set(transferId, control);
+              upsertActiveTransfer({
+                transferId,
+                direction: 'send',
+                peerId: onlinePeerId,
+                peerName: onlinePeerName,
+                peerPlatform: onlinePeerPlatform,
+                files: pending.files,
+                currentFileIndex: 0,
+                currentFileProgress: 0,
+                bytesTransferred: 0,
+                totalBytes,
+                speedBytesPerSec: 0,
+                etaSeconds: null,
+                status: 'pending-approval',
+                transportMode: control.transportMode,
+                connectionMethod: control.connectionMethod,
+                startedAt: Date.now(),
+                completedFilesCount: 0,
+              });
+              ws.send(
+                JSON.stringify({
+                  type: 'transfer:offer',
+                  targetId: onlinePeerId,
+                  transferId,
+                  files: pending.files,
+                  totalBytes,
+                })
+              );
+            }
+          }
+          return;
+        }
+
         if (type === 'transfer:offer') {
           const transferId = String(msg.transferId || '');
           const senderId = String(msg.senderId || '');
           const senderName = String(msg.senderName || 'Nearby Device');
           const senderPlatform = (msg.senderPlatform as PlatformType) || 'Web';
           const senderPaired = Boolean(msg.senderPaired);
+          const senderTrusted = Boolean(msg.senderTrusted);
           const files = Array.isArray(msg.files) ? (msg.files as TransferFileMeta[]) : [];
           const totalBytes = Number(msg.totalBytes) || files.reduce((acc, f) => acc + f.size, 0);
+
+          const mode = settingsRef.current.receivingMode;
+          const bgAllowed = settingsRef.current.backgroundReceivingEnabled;
+
+          // Unknown devices must never silently deliver files
+          if (mode === 'trusted-only' && !senderTrusted) {
+            ws.send(
+              JSON.stringify({
+                type: 'transfer:decline',
+                targetId: senderId,
+                transferId,
+                reason: 'Recipient only accepts files from trusted devices.',
+              })
+            );
+            return;
+          }
 
           const offer: IncomingTransferOffer = {
             transferId,
@@ -1100,21 +1218,25 @@ export function useQuickShare() {
             senderName,
             senderPlatform,
             senderPaired,
+            senderTrusted,
             files,
             totalBytes,
             receivedAt: Date.now(),
           };
 
-          if (settingsRef.current.autoAcceptFromPaired && senderPaired) {
+          if (mode === 'trusted-auto' && senderTrusted && bgAllowed) {
             await acceptIncomingOffer(offer);
           } else {
             setIncomingOffers((prev) => [offer, ...prev]);
             if (settingsRef.current.notificationsEnabled) {
               const summary = files.length === 1 ? `${files[0].name}` : `${files.length} files`;
               sendOSNotification(
-                `QuickShare: Incoming from ${senderName}`,
-                `${summary} waiting for acceptance`,
-                `qs-offer-${transferId}`
+                `QuickShare — Incoming from ${senderName}`,
+                `${summary} (${formatBytes(totalBytes)}) waiting for approval.`,
+                `qs-offer-${transferId}`,
+                () => {
+                  // Focusing opens approval prompt immediately
+                }
               );
             }
           }
@@ -1307,7 +1429,30 @@ export function useQuickShare() {
 
         if (type === 'transfer:peer-offline') {
           const transferId = String(msg.transferId || '');
-          if (transferId) {
+          const ctrl = sendControlsRef.current.get(transferId);
+          if (ctrl && !ctrl.cancelled) {
+            setPendingDeliveries((prev) => [
+              {
+                id: transferId,
+                targetPeerId: ctrl.targetId,
+                targetPeerName: ctrl.targetName,
+                targetPeerPlatform: ctrl.targetPlatform,
+                items: ctrl.items,
+                files: ctrl.metas,
+                totalBytes: ctrl.totalBytes,
+                status: 'waiting-for-device',
+                reason: 'Receiving device is currently unavailable. Will retry automatically when reachable.',
+                createdAt: Date.now(),
+                lastAttemptAt: Date.now(),
+              },
+              ...prev.filter((p) => p.id !== transferId),
+            ]);
+            updateActiveTransfer(transferId, (prev) => ({
+              ...prev,
+              status: 'waiting-for-device',
+              errorMessage: 'Waiting for receiving device to become reachable.',
+            }));
+          } else if (transferId) {
             updateActiveTransfer(transferId, (prev) => ({
               ...prev,
               status: 'failed',
@@ -1368,11 +1513,16 @@ export function useQuickShare() {
       setSettings((prev) => {
         const next = { ...prev, ...patch };
         saveSettings(next);
-        if (patch.deviceName !== undefined || patch.discoverable !== undefined) {
+        if (
+          patch.deviceName !== undefined ||
+          patch.discoverable !== undefined ||
+          patch.backgroundReceivingEnabled !== undefined
+        ) {
           sendWs({
             type: 'device:update',
             name: next.deviceName,
             discoverable: next.discoverable,
+            backgroundCapable: next.backgroundReceivingEnabled,
           });
         }
         return next;
@@ -1537,10 +1687,63 @@ export function useQuickShare() {
     });
   }, []);
 
+  const queuePendingDelivery = useCallback(
+    (
+      target: { id: string; name: string; platform: PlatformType },
+      filesToSend?: SelectedFileItem[],
+      reason = 'Device is currently offline. Waiting for device to become reachable.'
+    ) => {
+      const items = filesToSend || selectedFiles;
+      if (items.length === 0) return null;
+      const metas: TransferFileMeta[] = items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        extension: item.extension,
+        size: item.size,
+        mimeType: item.mimeType,
+        category: item.category,
+        relativePath: item.relativePath,
+      }));
+      const totalBytes = metas.reduce((sum, f) => sum + f.size, 0);
+      const id = crypto.randomUUID();
+
+      setPendingDeliveries((prev) => [
+        {
+          id,
+          targetPeerId: target.id,
+          targetPeerName: target.name,
+          targetPeerPlatform: target.platform,
+          items: [...items],
+          files: metas,
+          totalBytes,
+          status: 'waiting-for-device',
+          reason,
+          createdAt: Date.now(),
+          lastAttemptAt: Date.now(),
+        },
+        ...prev,
+      ]);
+      return id;
+    },
+    [selectedFiles]
+  );
+
+  const cancelPendingDelivery = useCallback((id: string) => {
+    setPendingDeliveries((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
   const sendFilesToPeer = useCallback(
     (peer: PeerDevice, filesToSend?: SelectedFileItem[]) => {
       const items = filesToSend || selectedFiles;
       if (items.length === 0) return null;
+
+      if (!wsConnected || !peer.backgroundCapable && peer.connectionStatus === 'disconnected') {
+        return queuePendingDelivery(
+          peer,
+          items,
+          'Receiving device is unavailable. Delivery queued locally and will retry automatically.'
+        );
+      }
 
       const transferId = crypto.randomUUID();
       const metas: TransferFileMeta[] = items.map((item) => ({
@@ -1593,7 +1796,7 @@ export function useQuickShare() {
         completedFilesCount: 0,
       });
 
-      sendWs({
+      const sent = sendWs({
         type: 'transfer:offer',
         targetId: peer.id,
         transferId,
@@ -1601,9 +1804,38 @@ export function useQuickShare() {
         totalBytes,
       });
 
+      if (!sent) {
+        queuePendingDelivery(peer, items, 'Local signaling is offline. Waiting to reconnect.');
+      }
+
       return transferId;
     },
-    [selectedFiles, sendWs, upsertActiveTransfer]
+    [queuePendingDelivery, selectedFiles, sendWs, upsertActiveTransfer, wsConnected]
+  );
+
+  const retryPendingDelivery = useCallback(
+    (id: string) => {
+      const pending = pendingDeliveriesRef.current.find((p) => p.id === id);
+      if (!pending) return;
+      const onlinePeer = rawPeers.find((p) => p.id === pending.targetPeerId);
+      if (!onlinePeer) {
+        setPendingDeliveries((prev) =>
+          prev.map((p) =>
+            p.id === id
+              ? {
+                  ...p,
+                  lastAttemptAt: Date.now(),
+                  reason: `${pending.targetPeerName} is still unreachable. QuickShare will retry automatically when it connects.`,
+                }
+              : p
+          )
+        );
+        return;
+      }
+      setPendingDeliveries((prev) => prev.filter((p) => p.id !== id));
+      sendFilesToPeer(onlinePeer, pending.items);
+    },
+    [rawPeers, sendFilesToPeer]
   );
 
   const cancelTransfer = useCallback(
@@ -1839,6 +2071,12 @@ export function useQuickShare() {
     selectedRecipientId,
     setSelectedRecipientId,
     sendFilesToPeer,
+    pendingDeliveries,
+    queuePendingDelivery,
+    retryPendingDelivery,
+    cancelPendingDelivery,
+    deepLinkedTransferId,
+    clearDeepLinkedTransfer: () => setDeepLinkedTransferId(null),
     incomingOffers,
     acceptIncomingOffer,
     declineIncomingOffer,
@@ -1850,6 +2088,7 @@ export function useQuickShare() {
     dismissTransfer,
     history,
     openHistoryFile,
+    getFileBlob: getCachedBlob,
     removeHistoryEntry,
     clearHistory,
     saveDirectoryName,

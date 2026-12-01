@@ -30,9 +30,10 @@ export function loadSettings(): QuickShareSettings {
   const defaults: QuickShareSettings = {
     deviceName: getDefaultDeviceName(platform),
     theme: 'system',
-    // Privacy-conscious default: explicit toggle for Nearby Sharing visibility, enabled cleanly by user
     discoverable: true,
     autoAcceptFromPaired: false,
+    receivingMode: 'ask',
+    backgroundReceivingEnabled: true,
     notificationsEnabled: true,
     preferDirectP2P: true,
     bluetoothDiscoveryEnabled: true,
@@ -42,9 +43,12 @@ export function loadSettings(): QuickShareSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     const savedTheme = localStorage.getItem(THEME_KEY);
     const parsed = raw ? (JSON.parse(raw) as Partial<QuickShareSettings>) : {};
+    const inferredReceivingMode =
+      parsed.receivingMode || (parsed.autoAcceptFromPaired ? 'trusted-auto' : defaults.receivingMode);
     return {
       ...defaults,
       ...parsed,
+      receivingMode: inferredReceivingMode,
       theme:
         savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system'
           ? savedTheme

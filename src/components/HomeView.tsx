@@ -6,12 +6,14 @@ import {
   Bluetooth,
   Check,
   ChevronRight,
+  Clock,
   Copy,
   FolderPlus,
   Info,
   Plus,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Send,
   Trash2,
   Unplug,
@@ -25,10 +27,13 @@ import type {
   DiscoverabilityState,
   IncomingTransferOffer,
   PeerDevice,
+  PendingDelivery,
   PlatformType,
   QuickShareError,
+  ReceivingMode,
   SelectedFileItem,
   TransferHistoryEntry,
+  TrustedDeviceRecord,
 } from '../types/quickshare';
 import {
   formatBytes,
@@ -50,11 +55,15 @@ interface HomeViewProps {
   isScanning: boolean;
   pairingCode: string;
   discoverable: boolean;
+  receivingMode: ReceivingMode;
+  backgroundReceivingEnabled: boolean;
   peers: PeerDevice[];
   connectedPeers: PeerDevice[];
+  trustedDevices: TrustedDeviceRecord[];
   selectedFiles: SelectedFileItem[];
   selectedRecipientId: string | null;
   activeTransfers: ActiveTransfer[];
+  pendingDeliveries: PendingDelivery[];
   incomingOffers: IncomingTransferOffer[];
   history: TransferHistoryEntry[];
   saveDirectoryName: string;
@@ -70,6 +79,9 @@ interface HomeViewProps {
   onClearFiles: () => void;
   onSelectRecipient: (peerId: string | null) => void;
   onSendFiles: (peer: PeerDevice) => void;
+  onQueuePendingDelivery: (target: { id: string; name: string; platform: PlatformType }) => void;
+  onRetryPendingDelivery: (id: string) => void;
+  onCancelPendingDelivery: (id: string) => void;
   onCancelTransfer: (transferId: string) => void;
   onPauseTransfer: (transferId: string) => void;
   onResumeTransfer: (transferId: string) => void;
@@ -121,11 +133,15 @@ export function HomeView({
   isScanning,
   pairingCode,
   discoverable,
+  receivingMode,
+  backgroundReceivingEnabled,
   peers,
   connectedPeers,
+  trustedDevices,
   selectedFiles,
   selectedRecipientId,
   activeTransfers,
+  pendingDeliveries,
   incomingOffers,
   history,
   saveDirectoryName,
@@ -141,6 +157,9 @@ export function HomeView({
   onClearFiles,
   onSelectRecipient,
   onSendFiles,
+  onQueuePendingDelivery,
+  onRetryPendingDelivery,
+  onCancelPendingDelivery,
   onCancelTransfer,
   onPauseTransfer,
   onResumeTransfer,
@@ -163,7 +182,17 @@ export function HomeView({
     connectedPeers[0] ||
     (peers.length === 1 ? peers[0] : null);
 
+  const offlineTrustedDevices = trustedDevices.filter(
+    (td) => !peers.some((p) => p.id === td.id)
+  );
+
   const discoverabilityInfo = getDiscoverabilityLabel(discoverabilityState);
+  const receivingRuleText =
+    receivingMode === 'trusted-auto'
+      ? 'Auto-accept from trusted devices'
+      : receivingMode === 'trusted-only'
+      ? 'Trusted devices only'
+      : 'Ask before accepting';
 
   const handleFilesAdded = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -275,7 +304,7 @@ export function HomeView({
               </div>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {discoverable
-                  ? 'Visible to nearby QuickShare devices only with your device name and platform. Incoming connections still require approval.'
+                  ? `Background receiving ${backgroundReceivingEnabled ? 'active' : 'off'} · ${receivingRuleText}`
                   : 'Discovery is off. Other nearby devices cannot see this device until you turn it back on.'}
               </p>
             </div>
@@ -458,6 +487,72 @@ export function HomeView({
                 onRetry={onRetryTransfer}
                 onDismiss={onDismissTransfer}
               />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Pending Deliveries (Waiting for offline / unreachable device) */}
+      {pendingDeliveries.length > 0 ? (
+        <section
+          aria-label="Pending Deliveries"
+          className="rounded-2xl border border-amber-200 dark:border-amber-900/50 bg-white dark:bg-[#131820] overflow-hidden"
+        >
+          <div className="px-5 py-3.5 border-b border-amber-100 dark:border-amber-900/30 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Pending Deliveries
+              </h2>
+            </div>
+            <span className="text-xs font-mono tabular-nums text-amber-700 dark:text-amber-400 font-medium">
+              {pendingDeliveries.length} waiting
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-[#1E2633]">
+            {pendingDeliveries.map((pending) => (
+              <div
+                key={pending.id}
+                className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <PlatformIcon platform={pending.targetPeerPlatform} className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {pending.targetPeerName} · {pending.files.length}{' '}
+                      {pending.files.length === 1 ? 'file' : 'files'}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <span className="font-medium text-amber-700 dark:text-amber-400">
+                        Waiting for device
+                      </span>{' '}
+                      · <span className="font-mono tabular-nums">{formatBytes(pending.totalBytes)}</span> ·{' '}
+                      {pending.reason}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onRetryPendingDelivery(pending.id)}
+                    className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-[#2A3444] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A212C] inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Retry now</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCancelPendingDelivery(pending.id)}
+                    className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-[#2A3444] text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
             ))}
           </div>
         </section>
@@ -872,6 +967,47 @@ export function HomeView({
                 })}
               </div>
             )}
+
+            {offlineTrustedDevices.length > 0 ? (
+              <div className="border-t border-slate-200 dark:border-[#212936] bg-slate-50/60 dark:bg-[#0F141B]">
+                <div className="px-5 py-2.5 border-b border-slate-200/70 dark:border-[#1E2633]">
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Offline Trusted Devices
+                  </p>
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-[#1E2633]">
+                  {offlineTrustedDevices.map((td) => (
+                    <div key={td.id} className="px-5 py-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-white dark:bg-[#131820] border border-slate-200 dark:border-[#212936] flex items-center justify-center text-slate-500 dark:text-slate-400 shrink-0">
+                          <PlatformIcon platform={td.platform} className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
+                            {td.name}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {td.platform} · Offline
+                          </p>
+                        </div>
+                      </div>
+                      {selectedFiles.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => onQueuePendingDelivery({ id: td.id, name: td.name, platform: td.platform })}
+                          className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-[#2A3444] bg-white dark:bg-[#131820] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#0D6E6E] dark:hover:border-[#14B8A6] inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                          <span>Queue delivery</span>
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-400">Unreachable</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </section>
 
           {/* Recent Transfers Summary */}
