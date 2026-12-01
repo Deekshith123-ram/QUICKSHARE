@@ -1,3 +1,4 @@
+import { registerSW } from 'virtual:pwa-register';
 import type { FileCategory, PlatformType, SelectedFileItem } from '../types/quickshare';
 
 export function detectPlatform(): PlatformType {
@@ -187,11 +188,18 @@ export function isNotificationSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
+let swRegistered = false;
+
 export async function registerQuickShareServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
-    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    return reg;
+    if (!swRegistered) {
+      swRegistered = true;
+      registerSW({ immediate: true });
+    }
+    const existing = await navigator.serviceWorker.getRegistration('/');
+    if (existing) return existing;
+    return await navigator.serviceWorker.ready;
   } catch {
     return null;
   }

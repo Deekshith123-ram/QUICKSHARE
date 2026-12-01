@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, Bluetooth, FolderOpen, Inbox, Lock, Monitor, Moon, Shield, Sun, Trash2 } from 'lucide-react';
+import { Bell, Bluetooth, CheckCircle2, Download, FolderOpen, Inbox, Lock, Monitor, Moon, Shield, Sun, Trash2 } from 'lucide-react';
 import type {
   BluetoothStatus,
   PlatformType,
@@ -27,6 +27,10 @@ interface SettingsViewProps {
   onChooseSaveDirectory: () => Promise<string | null>;
   onResetSaveDirectory: () => void;
   onRequestNotifications: () => Promise<NotificationPermission | 'unsupported'>;
+  pwaInstalled: boolean;
+  pwaCanPromptNatively: boolean;
+  onInstallApp: () => Promise<boolean>;
+  onOpenInstallGuide: () => void;
 }
 
 export function SettingsView({
@@ -45,6 +49,10 @@ export function SettingsView({
   onChooseSaveDirectory,
   onResetSaveDirectory,
   onRequestNotifications,
+  pwaInstalled,
+  pwaCanPromptNatively,
+  onInstallApp,
+  onOpenInstallGuide,
 }: SettingsViewProps) {
   const [nameDraft, setNameDraft] = useState(settings.deviceName);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -167,6 +175,48 @@ export function SettingsView({
             ? 'Selecting a local folder streams incoming files directly to disk with automatic duplicate-name protection.'
             : 'This platform saves incoming files directly to your device Downloads or Files app with safe duplicate-name protection.'}
         </p>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 dark:border-[#212936] bg-white dark:bg-[#131820] p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="max-w-lg">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              App Installation
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+              {pwaInstalled
+                ? 'QuickShare is installed and running in its standalone app window with offline app-shell caching.'
+                : 'Install QuickShare on your device for one-tap launch from your home screen or desktop without browser bars.'}
+            </p>
+          </div>
+
+          {pwaInstalled ? (
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#0D6E6E] dark:text-[#2DD4BF]">
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Installed · Standalone mode</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              {pwaCanPromptNatively ? (
+                <button
+                  type="button"
+                  onClick={() => void onInstallApp()}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Install App</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={onOpenInstallGuide}
+                className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-[#2A3444] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A212C] transition-colors whitespace-nowrap"
+              >
+                {pwaCanPromptNatively ? 'Install guide' : 'Install QuickShare'}
+              </button>
+            </div>
+          )}
+        </div>
       </section>
 
       <section className="rounded-2xl border border-slate-200 dark:border-[#212936] bg-white dark:bg-[#131820] divide-y divide-slate-100 dark:divide-[#1E2633]">

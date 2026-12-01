@@ -1,12 +1,4 @@
-// QuickShare Service Worker for OS Notification Delivery & Deep-Linking
-
-self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
-});
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
+// QuickShare Notification Click Handler (imported by Workbox service worker)
 
 self.addEventListener('notificationclick', (event) => {
   const notification = event.notification;

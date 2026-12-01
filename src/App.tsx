@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { IncomingTransferModal } from './components/IncomingTransferModal';
+import { InstallPromptCard } from './components/InstallPromptCard';
 import { HomeView } from './components/HomeView';
 import { Navigation } from './components/Navigation';
 import { PairView } from './components/PairView';
@@ -7,6 +8,7 @@ import { ReceivedFileDetailModal } from './components/ReceivedFileDetailModal';
 import { ReceivedFilesView } from './components/ReceivedFilesView';
 import { SettingsView } from './components/SettingsView';
 import { TransfersView } from './components/TransfersView';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { useQuickShare } from './hooks/useQuickShare';
 import { useTheme } from './hooks/useTheme';
 import type {
@@ -25,6 +27,7 @@ export default function App() {
   } | null>(null);
 
   const qs = useQuickShare();
+  const pwaInstall = usePWAInstall();
   const { theme, setTheme } = useTheme(qs.settings.theme, (next) =>
     qs.updateSettings({ theme: next })
   );
@@ -185,6 +188,10 @@ export default function App() {
               onChooseSaveDirectory={qs.chooseSaveDirectory}
               onResetSaveDirectory={qs.resetSaveDirectory}
               onRequestNotifications={qs.requestNotifications}
+              pwaInstalled={pwaInstall.isInstalled}
+              pwaCanPromptNatively={pwaInstall.canPromptNatively}
+              onInstallApp={pwaInstall.triggerInstall}
+              onOpenInstallGuide={pwaInstall.openInstallGuide}
             />
           )}
         </div>
@@ -212,6 +219,21 @@ export default function App() {
         getFileBlob={qs.getFileBlob}
         onRemoveEntry={qs.removeHistoryEntry}
         onClose={() => setSelectedReceivedModal(null)}
+      />
+
+      <InstallPromptCard
+        isInstalled={pwaInstall.isInstalled}
+        canPromptNatively={pwaInstall.canPromptNatively}
+        installPlatform={pwaInstall.installPlatform}
+        isIOSSafari={pwaInstall.isIOSSafari}
+        isMacSafari={pwaInstall.isMacSafari}
+        isSuggestionVisible={pwaInstall.isSuggestionVisible}
+        isGuideOpen={pwaInstall.isGuideOpen}
+        isInstalling={pwaInstall.isInstalling}
+        onInstallNow={pwaInstall.triggerInstall}
+        onMaybeLater={pwaInstall.dismissSuggestion}
+        onOpenGuide={pwaInstall.openInstallGuide}
+        onCloseGuide={pwaInstall.closeInstallGuide}
       />
     </div>
   );
