@@ -1,0 +1,86 @@
+name: Build macOS (Universal DMG)
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-build:
+    name: macOS Universal DMG (.dmg)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust stable (Apple Silicon + Intel universal targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies (including optional macOS bindings)
+        env:
+          npm_config_optional: 'true'
+        run: npm ci --include=optional --legacy-peer-deps
+
+      - name: Audit lockfile and macOS Tauri dependencies
+        run: node scripts/verify-deps.mjs --platform=macos
+
+      - name: Build macOS Universal DMG
+        run: npm run tauri:build:macos
+
+      - name: Validate macOS Universal DMG and architectures
+        run: |
+          set -euo pipefail
+          APP_BIN="src-tauri/target/universal-apple-darwin/release/bundle/macos/QuickShare.app/Contents/MacOS/quickshare"
+          if [ ! -s "$APP_BIN" ]; then
+            APP_BIN=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 4 -type f -perm +111 | head -n 1 || true)
+          fi
+          if [ -z "${APP_BIN:-}" ] || [ ! -s "$APP_BIN" ]; then
+            echo "::error::Universal macOS binary not found in src-tauri/target/universal-apple-darwin/release/bundle/macos/"
+            exit 1
+          fi
+          ARCHS=$(lipo -archs "$APP_BIN")
+          echo "Detected macOS binary architectures: $ARCHS"
+          if [[ "$ARCHS" != *"x86_64"* ]] || [[ "$ARCHS" != *"arm64"* ]]; then
+            echo "::error::Expected universal binary with both x86_64 and arm64, got: $ARCHS"
+            exit 1
+          fi
+
+          DMG_FILES=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          if [ ! -e "${DMG_FILES[0]}" ]; then
+            echo "::error::No macOS DMG generated in src-tauri/target/universal-apple-darwin/release/bundle/dmg/"
+            exit 1
+          fi
+          echo "### macOS Build Artifacts" >> "$GITHUB_STEP_SUMMARY"
+          for f in "${DMG_FILES[@]}"; do
+            if [ ! -s "$f" ]; then
+              echo "::error::Generated DMG $f is empty"
+              exit 1
+            fi
+            BYTES=$(stat -f%z "$f")
+            SHA=$(shasum -a 256 "$f" | awk '{print $1}')
+            echo "- **Universal DMG** (\`QuickShare-macos-universal-dmg\`): \`$(basename "$f")\` (${BYTES} bytes, architectures: \`${ARCHS}\`, SHA-256: \`${SHA}\`, ad-hoc signed)" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload macOS Universal DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickShare-macos-universal-dmg
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 30

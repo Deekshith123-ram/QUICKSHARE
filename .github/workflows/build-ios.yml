@@ -1,0 +1,129 @@
+name: Build iOS (Unsigned Validation)
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-build:
+    name: iOS Xcode Build (Unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Inspect Xcode toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Cache CocoaPods dependencies (if Podfile exists)
+        if: ${{ hashFiles('ios/App/Podfile') != '' }}
+        uses: actions/cache@v4
+        with:
+          path: ios/App/Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('ios/App/Podfile.lock', 'ios/App/Podfile') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Cache Swift Package Manager dependencies
+        uses: actions/cache@v4
+        with:
+          path: ios/DerivedData/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('ios/App/CapApp-SPM/Package.swift', 'package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Install npm dependencies (including optional macOS bindings)
+        env:
+          npm_config_optional: 'true'
+        run: npm ci --include=optional --legacy-peer-deps
+
+      - name: Audit lockfile and iOS dependencies
+        run: node scripts/verify-deps.mjs --platform=ios
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Sync Capacitor iOS project
+        run: npx cap sync ios
+
+      - name: Install CocoaPods (if Podfile present) or resolve SwiftPM packages
+        run: |
+          set -euo pipefail
+          if [ -f "ios/App/Podfile" ]; then
+            echo "Podfile detected; installing CocoaPods dependencies..."
+            pod install --project-directory=ios/App
+          else
+            echo "Capacitor Swift Package Manager (CapApp-SPM) detected; resolving packages..."
+            xcodebuild -resolvePackageDependencies \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -derivedDataPath ios/DerivedData
+          fi
+
+      - name: Build iOS app bundle (unsigned validation)
+        run: |
+          set -euo pipefail
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath ios/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              build
+          else
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath ios/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              build
+          fi
+
+      - name: Validate iOS app bundle output
+        run: |
+          set -euo pipefail
+          APP_DIR="ios/DerivedData/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_DIR" ] || [ ! -s "$APP_DIR/App" ] || [ ! -f "$APP_DIR/Info.plist" ]; then
+            echo "::error::Expected unsigned iOS App.app bundle was not built at $APP_DIR"
+            exit 1
+          fi
+          APP_SIZE=$(du -sh "$APP_DIR" | awk '{print $1}')
+          ARCH_INFO=$(file "$APP_DIR/App")
+          {
+            echo "### iOS Build Artifact (Unsigned)"
+            echo "- **Unsigned App Bundle** (\`QuickShare-ios-unsigned-app\`): \`$APP_DIR\` (${APP_SIZE})"
+            echo "- **Binary Info**: \`${ARCH_INFO}\`"
+            echo "- **Signing Note**: Built with \`CODE_SIGNING_ALLOWED=NO\` for compilation validation; sideloading or App Store distribution requires Xcode signing with an Apple Developer team profile."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned iOS App bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickShare-ios-unsigned-app
+          path: ios/DerivedData/Build/Products/Release-iphoneos/App.app
+          if-no-files-found: error
+          retention-days: 30

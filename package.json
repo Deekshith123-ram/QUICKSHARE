@@ -12,14 +12,18 @@
     "lint": "tsc --noEmit",
     "cap:sync": "npm run build && npx cap sync",
     "cap:sync:android": "npm run build && npx cap sync android",
-    "android:apk:debug": "npm run cap:sync:android && cd android && ./gradlew assembleDebug",
+    "cap:sync:ios": "npm run build && npx cap sync ios",
+    "android:apk:debug": "npm run cap:sync:android && cd android && ./gradlew assembleDebug --no-daemon",
+    "android:aab:unsigned": "npm run cap:sync:android && cd android && ./gradlew bundleRelease --no-daemon",
     "android:apk": "npm run cap:sync && cd android && ./gradlew assembleRelease",
     "android:aab": "npm run cap:sync && cd android && ./gradlew bundleRelease",
     "ios:open": "npm run cap:sync && npx cap open ios",
     "tauri:icons": "npx tauri icon public/pwa-512x512.png",
     "tauri:dev": "npx tauri dev",
     "tauri:build": "npx tauri build",
-    "tauri:build:windows": "npx tauri build --bundles nsis"
+    "tauri:build:windows": "npx tauri build --bundles nsis",
+    "tauri:build:macos": "npx tauri build --target universal-apple-darwin --bundles dmg",
+    "deps:audit": "node scripts/verify-deps.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",
