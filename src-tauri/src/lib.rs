@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use btleplug::api::{Central, Manager as _, ScanFilter};
+use btleplug::api::{Central, Manager as _, Peripheral, ScanFilter};
 use btleplug::platform::{Adapter, Manager};
 use serde::Serialize;
 use tauri::{
