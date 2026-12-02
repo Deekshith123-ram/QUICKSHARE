@@ -105,6 +105,22 @@ async function startServer() {
   app.all('/api/signal/rtc', (req, res) => {
     void signalRtcHandler(req, res);
   });
+  app.get('/api/download-debug-apk', (_req, res) => {
+    const apkPath = path.resolve(
+      process.cwd(),
+      'android/app/build/outputs/apk/debug/app-debug.apk'
+    );
+    if (!fs.existsSync(apkPath)) {
+      sendJson(res, 404, {
+        error: 'APK_NOT_FOUND',
+        message: 'Debug APK has not been built in this workspace.',
+      });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Cache-Control', 'no-store');
+    res.download(apkPath, 'QuickShare-debug.apk');
+  });
   app.use('/api', (req, res) => {
     sendJson(res, 404, {
       error: 'NOT_FOUND',
