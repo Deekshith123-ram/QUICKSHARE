@@ -93,7 +93,16 @@ export function detectVisitorDownloadPlatform(): DownloadPlatformId | 'other' {
   return 'other';
 }
 
-function matchAssetForPlatform(
+function isExcludedReleaseAsset(name: string, url: string): boolean {
+  const lowerName = name.toLowerCase();
+  if (/^source code/i.test(lowerName)) return true;
+  if (/\.(zip|tar\.gz|tgz|sha256|sig|asc|blockmap|aab)$/i.test(lowerName)) return true;
+  if (/\/(zipball|tarball)\//i.test(url)) return true;
+  if (/github\.com\/.+\/actions\/runs\/.+\/artifacts/i.test(url)) return true;
+  return false;
+}
+
+export function matchAssetForPlatform(
   assets: GitHubReleaseAsset[],
   platform: DownloadPlatformId
 ): GitHubReleaseAsset | undefined {
@@ -102,6 +111,7 @@ function matchAssetForPlatform(
       Boolean(a?.name) &&
       Boolean(a?.browser_download_url) &&
       /^https?:\/\//i.test(a.browser_download_url) &&
+      !isExcludedReleaseAsset(a.name, a.browser_download_url) &&
       typeof a.size === 'number' &&
       a.size > 0
   );
