@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DownloadsView } from './components/DownloadsView';
 import { IncomingTransferModal } from './components/IncomingTransferModal';
 import { InstallPromptCard } from './components/InstallPromptCard';
 import { HomeView } from './components/HomeView';
@@ -174,6 +175,8 @@ export default function App() {
               onRemoveEntry={qs.removeHistoryEntry}
               onClearHistory={qs.clearHistory}
             />
+          ) : activeTab === 'downloads' ? (
+            <DownloadsView />
           ) : (
             <SettingsView
               settings={qs.settings}

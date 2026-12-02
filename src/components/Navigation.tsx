@@ -1,4 +1,4 @@
-import { ArrowLeftRight, History, Home, Inbox, Monitor, Moon, QrCode, Settings, Sun } from 'lucide-react';
+import { ArrowLeftRight, Download, History, Home, Inbox, Monitor, Moon, QrCode, Settings, Sun } from 'lucide-react';
 import type { ActiveTab, DiscoveryState, PlatformType, ThemePreference } from '../types/quickshare';
 import { BrandMark } from './BrandMark';
 import { PlatformIcon } from './DeviceIcon';
@@ -68,6 +68,7 @@ export function Navigation({
       icon: History,
       badge: activeTransfersCount || undefined,
     },
+    { id: 'downloads', label: 'Downloads', mobileLabel: 'Downloads', icon: Download },
     { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: Settings },
   ];
 
@@ -200,7 +201,7 @@ export function Navigation({
       {/* Mobile Bottom Tab Bar (64px) */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-white/95 dark:bg-[#131820]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#212936] grid grid-cols-5 items-center px-1"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-white/95 dark:bg-[#131820]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#212936] grid grid-cols-6 items-center px-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -218,7 +219,7 @@ export function Navigation({
               }`}
             >
               <Icon className="w-5 h-5" aria-hidden="true" />
-              <span className="text-[11px] font-medium leading-none whitespace-nowrap">{item.mobileLabel}</span>
+              <span className="text-[10px] sm:text-[11px] font-medium leading-none whitespace-nowrap">{item.mobileLabel}</span>
               {item.badge ? (
                 <span className="absolute top-1.5 right-2.5 font-mono text-[10px] font-bold text-[#0D6E6E] dark:text-[#2DD4BF] tabular-nums">
                   {item.badge}

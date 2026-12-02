@@ -208,4 +208,4 @@ export interface QuickShareSettings {
   bluetoothDiscoveryEnabled: boolean;
 }
 
-export type ActiveTab = 'home' | 'received' | 'pair' | 'transfers' | 'settings';
+export type ActiveTab = 'home' | 'received' | 'pair' | 'transfers' | 'downloads' | 'settings';
