@@ -1,3 +1,4 @@
+
 name: Build Windows (NSIS Installer)
 
 on:
@@ -40,32 +41,46 @@ jobs:
           cargo --version
 
           function Find-Makensis {
+            foreach ($candidate in @(
+              "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+              "${env:ProgramFiles}\NSIS\makensis.exe",
+              "C:\Program Files (x86)\NSIS\makensis.exe",
+              "C:\Program Files\NSIS\makensis.exe",
+              "C:\ProgramData\chocolatey\bin\makensis.exe"
+            )) {
+              if ($candidate -and (Test-Path $candidate)) { return $candidate }
+            }
             $cmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
             if ($cmd) { return $cmd.Source }
-            foreach ($candidate in @(
-              "C:\Program Files (x86)\NSIS\makensis.exe",
-              "C:\Program Files\NSIS\makensis.exe"
+            foreach ($root in @(
+              "C:\Program Files (x86)\NSIS",
+              "C:\Program Files\NSIS",
+              "C:\ProgramData\chocolatey\lib"
             )) {
-              if (Test-Path $candidate) { return $candidate }
+              if (Test-Path $root) {
+                $found = Get-ChildItem -Path $root -Filter "makensis.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($found) { return $found.FullName }
+              }
             }
             return $null
           }
 
           $makensisPath = Find-Makensis
           if (-not $makensisPath) {
-            Write-Host "NSIS not preinstalled; installing via Chocolatey..."
+            Write-Host "NSIS not found; installing via Chocolatey..."
             choco install nsis -y --no-progress
             if ($LASTEXITCODE -ne 0) {
-              Write-Error "Chocolatey failed to install NSIS (exit code $LASTEXITCODE)."
+              Write-Error "Chocolatey failed to install NSIS (exit code $LASTEXITCODE). Check Chocolatey logs above."
             }
             $makensisPath = Find-Makensis
           }
 
           if (-not $makensisPath) {
-            Write-Error "makensis.exe could not be located after NSIS installation."
+            Write-Error "makensis.exe could not be located anywhere under Program Files or Chocolatey after NSIS installation."
           }
 
           $nsisDir = Split-Path -Parent $makensisPath
+          Write-Host "Resolved makensis.exe at: $makensisPath"
           if (-not (($env:PATH -split ';') -contains $nsisDir)) {
             $env:PATH = "$nsisDir;$env:PATH"
           }
