@@ -1,4 +1,3 @@
-
 use std::sync::Mutex;
 use btleplug::api::{Central, Manager as _, Peripheral, ScanFilter};
 use btleplug::platform::{Adapter, Manager};
