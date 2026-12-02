@@ -40,47 +40,57 @@ jobs:
       - name: Audit lockfile and macOS Tauri dependencies
         run: node scripts/verify-deps.mjs --platform=macos
 
-      - name: Build macOS Universal DMG
+      - name: Build macOS Universal App and DMG
         run: npm run tauri:build:macos
 
-      - name: Validate macOS Universal DMG and architectures
+      - name: Locate and validate macOS .app and .dmg outputs
         run: |
           set -euo pipefail
-          APP_BIN="src-tauri/target/universal-apple-darwin/release/bundle/macos/QuickShare.app/Contents/MacOS/quickshare"
-          if [ ! -s "$APP_BIN" ]; then
-            APP_BIN=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 4 -type f -perm +111 | head -n 1 || true)
-          fi
-          if [ -z "${APP_BIN:-}" ] || [ ! -s "$APP_BIN" ]; then
-            echo "::error::Universal macOS binary not found in src-tauri/target/universal-apple-darwin/release/bundle/macos/"
+          echo "Generated macOS outputs under src-tauri/target:"
+          find src-tauri/target -maxdepth 6 \( -name "*.app" -o -name "*.dmg" \) -print || true
+
+          APP_BUNDLE=$(find src-tauri/target -type d -path "*/bundle/*.app" | head -n 1 || true)
+          if [ -z "${APP_BUNDLE:-}" ] || [ ! -d "$APP_BUNDLE/Contents/MacOS" ]; then
+            echo "::error::Generated macOS .app bundle not found under src-tauri/target"
             exit 1
           fi
+          echo "Located .app bundle: $APP_BUNDLE"
+
+          APP_BIN=$(find "$APP_BUNDLE/Contents/MacOS" -maxdepth 1 -type f | head -n 1 || true)
+          if [ -z "${APP_BIN:-}" ] || [ ! -s "$APP_BIN" ]; then
+            echo "::error::Executable inside $APP_BUNDLE/Contents/MacOS not found"
+            exit 1
+          fi
+          echo "Located executable inside .app: $APP_BIN"
+
           ARCHS=$(lipo -archs "$APP_BIN")
-          echo "Detected macOS binary architectures: $ARCHS"
+          echo "lipo -archs output: $ARCHS"
           if [[ "$ARCHS" != *"x86_64"* ]] || [[ "$ARCHS" != *"arm64"* ]]; then
-            echo "::error::Expected universal binary with both x86_64 and arm64, got: $ARCHS"
+            echo "::error::Expected universal binary with both arm64 and x86_64, got: $ARCHS"
             exit 1
           fi
 
-          DMG_FILES=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
-          if [ ! -e "${DMG_FILES[0]}" ]; then
-            echo "::error::No macOS DMG generated in src-tauri/target/universal-apple-darwin/release/bundle/dmg/"
+          DMG_FILE=$(find src-tauri/target -type f -path "*/bundle/*.dmg" | head -n 1 || true)
+          if [ -z "${DMG_FILE:-}" ] || [ ! -s "$DMG_FILE" ]; then
+            echo "::error::Generated macOS .dmg file not found or empty under src-tauri/target"
             exit 1
           fi
-          echo "### macOS Build Artifacts" >> "$GITHUB_STEP_SUMMARY"
-          for f in "${DMG_FILES[@]}"; do
-            if [ ! -s "$f" ]; then
-              echo "::error::Generated DMG $f is empty"
-              exit 1
-            fi
-            BYTES=$(stat -f%z "$f")
-            SHA=$(shasum -a 256 "$f" | awk '{print $1}')
-            echo "- **Universal DMG** (\`QuickShare-macos-universal-dmg\`): \`$(basename "$f")\` (${BYTES} bytes, architectures: \`${ARCHS}\`, SHA-256: \`${SHA}\`, ad-hoc signed)" >> "$GITHUB_STEP_SUMMARY"
-          done
+          echo "Located .dmg installer: $DMG_FILE"
+
+          BYTES=$(stat -f%z "$DMG_FILE")
+          SHA=$(shasum -a 256 "$DMG_FILE" | awk '{print $1}')
+          echo "DMG_PATH=$DMG_FILE" >> "$GITHUB_ENV"
+
+          {
+            echo "### macOS Build Artifacts"
+            echo "- **Universal DMG** (\`QuickShare-macos-universal-dmg\`): \`$(basename "$DMG_FILE")\` (${BYTES} bytes, architectures: \`${ARCHS}\`, SHA-256: \`${SHA}\`, ad-hoc signed)"
+            echo "- **App Bundle**: \`$APP_BUNDLE\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload macOS Universal DMG artifact
         uses: actions/upload-artifact@v4
         with:
           name: QuickShare-macos-universal-dmg
-          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: ${{ env.DMG_PATH }}
           if-no-files-found: error
           retention-days: 30

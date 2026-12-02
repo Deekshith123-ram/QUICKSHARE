@@ -22,7 +22,7 @@
     "tauri:dev": "npx tauri dev",
     "tauri:build": "npx tauri build",
     "tauri:build:windows": "npx tauri build --bundles nsis",
-    "tauri:build:macos": "npx tauri build --target universal-apple-darwin --bundles dmg",
+    "tauri:build:macos": "npx tauri build --target universal-apple-darwin --bundles app,dmg",
     "deps:audit": "node scripts/verify-deps.mjs"
   },
   "dependencies": {
