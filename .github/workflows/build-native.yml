@@ -76,8 +76,13 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Install npm dependencies
-        run: npm ci --legacy-peer-deps
+      - name: Install npm dependencies (including optional Windows native bindings)
+        env:
+          npm_config_optional: 'true'
+        run: npm ci --include=optional --legacy-peer-deps
+
+      - name: Verify Tauri CLI and Windows x64 native binding
+        run: npm ls @tauri-apps/cli @tauri-apps/cli-win32-x64-msvc
 
       - name: Build Windows NSIS installer
         run: npm run tauri:build:windows

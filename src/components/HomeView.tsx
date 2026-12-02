@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Download,
   FolderPlus,
   Info,
   Plus,
@@ -15,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Smartphone,
   Trash2,
   Unplug,
   Upload,
@@ -90,6 +92,9 @@ interface HomeViewProps {
   onOpenOffer: (offer: IncomingTransferOffer) => void;
   onChooseSaveDirectory: () => Promise<string | null>;
   onNavigateTab: (tab: ActiveTab) => void;
+  androidApkUrl?: string;
+  isNativeApp?: boolean;
+  isAndroidBrowser?: boolean;
 }
 
 function getDiscoverabilityLabel(state: DiscoverabilityState): { label: string; tone: string } {
@@ -168,10 +173,14 @@ export function HomeView({
   onOpenOffer,
   onChooseSaveDirectory,
   onNavigateTab,
+  androidApkUrl,
+  isNativeApp = false,
+  isAndroidBrowser = false,
 }: HomeViewProps) {
   const [mode, setMode] = useState<'send' | 'receive'>('send');
   const [isDragging, setIsDragging] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [showAndroidGuide, setShowAndroidGuide] = useState(isAndroidBrowser);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -352,6 +361,70 @@ export function HomeView({
           </div>
         </div>
       </section>
+
+      {/* Download Android App Banner (Web browsers, especially Android Chrome) */}
+      {!isNativeApp && androidApkUrl ? (
+        <section
+          aria-label="Download Android App"
+          className="rounded-2xl border border-[#0D6E6E]/25 dark:border-[#14B8A6]/30 bg-white dark:bg-[#131820] p-4 sm:p-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[#0D6E6E]/10 dark:bg-[#14B8A6]/15 text-[#0D6E6E] dark:text-[#2DD4BF] flex items-center justify-center shrink-0 mt-0.5">
+                <Smartphone className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  QuickShare for Android
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {isAndroidBrowser
+                    ? 'Download the native Android APK (QuickShare-debug.apk) for background receiving and Bluetooth LE nearby discovery.'
+                    : 'Get the native Android APK (QuickShare-debug.apk) to install directly on your Android phone.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAndroidGuide((v) => !v)}
+                className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-[#2A3444] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1A212C] transition-colors whitespace-nowrap"
+              >
+                {showAndroidGuide ? 'Hide guide' : 'Install guide'}
+              </button>
+              <a
+                href={androidApkUrl}
+                download="QuickShare-debug.apk"
+                target={androidApkUrl.startsWith('http') ? '_blank' : undefined}
+                rel={androidApkUrl.startsWith('http') ? 'noopener noreferrer' : undefined}
+                className="min-h-[40px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>Download Android App</span>
+              </a>
+            </div>
+          </div>
+
+          {showAndroidGuide || isAndroidBrowser ? (
+            <ol className="mt-3.5 pt-3.5 border-t border-slate-100 dark:border-[#1E2633] grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600 dark:text-slate-300">
+              <li className="rounded-lg bg-slate-50 dark:bg-[#0B0E13]/60 px-3 py-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">1. Download APK:</span> Tap{' '}
+                <span className="font-medium">Download Android App</span> to save{' '}
+                <code className="font-mono text-[11px]">QuickShare-debug.apk</code>.
+              </li>
+              <li className="rounded-lg bg-slate-50 dark:bg-[#0B0E13]/60 px-3 py-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">2. Open file:</span> Tap{' '}
+                <code className="font-mono text-[11px]">QuickShare-debug.apk</code> in Chrome Downloads or Files.
+              </li>
+              <li className="rounded-lg bg-slate-50 dark:bg-[#0B0E13]/60 px-3 py-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">3. Allow &amp; install:</span>{' '}
+                Enable <span className="font-medium">Install unknown apps</span> if prompted, then tap Install.
+              </li>
+            </ol>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* Connection Status & Error Recovery Banner */}
       {connectionError ? (

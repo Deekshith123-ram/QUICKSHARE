@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getNativeRuntimeDetails, initNativeBridge, type NativeRuntimeDetails } from '../utils/nativeBridge';
 import {
+  checkAndroidApkAvailable,
   getNativeDownloadUrls,
   isGenuineNativeApp,
   isPwaStandalone,
+  LOCAL_ANDROID_APK_ENDPOINT,
   type NativeDownloadUrls,
 } from '../utils/nativeRuntime';
 
@@ -107,6 +109,7 @@ export function usePWAInstall() {
   const [isSuggestionVisible, setIsSuggestionVisible] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
+  const [localAndroidApkAvailable, setLocalAndroidApkAvailable] = useState(false);
 
   const isNativeApp = nativeDetails.isNativeApp || isGenuineNativeApp();
   const isInstalled = isNativeApp || isPwaInstalled;
@@ -125,6 +128,19 @@ export function usePWAInstall() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (isNativeApp || nativeDownloadUrls.android) return;
+    let active = true;
+    void checkAndroidApkAvailable().then((available) => {
+      if (active && available) {
+        setLocalAndroidApkAvailable(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isNativeApp, nativeDownloadUrls.android]);
 
   // Track standalone browser display mode & browser install events (web only)
   useEffect(() => {
@@ -260,6 +276,16 @@ export function usePWAInstall() {
     setIsGuideOpen(false);
   }, []);
 
+  const resolvedNativeDownloadUrls: NativeDownloadUrls = useMemo(
+    () => ({
+      ...nativeDownloadUrls,
+      android:
+        nativeDownloadUrls.android ||
+        (localAndroidApkAvailable && !isNativeApp ? LOCAL_ANDROID_APK_ENDPOINT : undefined),
+    }),
+    [isNativeApp, localAndroidApkAvailable, nativeDownloadUrls]
+  );
+
   return {
     isInstalled,
     isNativeApp,
@@ -268,7 +294,8 @@ export function usePWAInstall() {
     nativeAppId: nativeDetails.appId,
     nativeVersion: nativeDetails.version,
     isPwaStandalone: isPwaInstalled,
-    nativeDownloadUrls,
+    nativeDownloadUrls: resolvedNativeDownloadUrls,
+    androidApkUrl: resolvedNativeDownloadUrls.android,
     canPromptNatively: Boolean(deferredPrompt) && !isNativeApp,
     installPlatform: env.installPlatform,
     isIOSSafari: env.isIOSSafari,

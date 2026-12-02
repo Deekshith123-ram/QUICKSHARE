@@ -113,7 +113,9 @@ export function getNativeDownloadUrls(): NativeDownloadUrls {
   const env = import.meta.env as Record<string, string | undefined>;
   const clean = (val?: string) => {
     const trimmed = (val || '').trim();
-    return trimmed && /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+    return trimmed && (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/'))
+      ? trimmed
+      : undefined;
   };
   return {
     android: clean(env.VITE_ANDROID_APK_URL),
@@ -121,4 +123,21 @@ export function getNativeDownloadUrls(): NativeDownloadUrls {
     windows: clean(env.VITE_WINDOWS_INSTALLER_URL),
     macos: clean(env.VITE_MACOS_DMG_URL),
   };
+}
+
+export const LOCAL_ANDROID_APK_ENDPOINT = '/api/download-debug-apk';
+
+export async function checkAndroidApkAvailable(): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return false;
+  try {
+    const res = await fetch(LOCAL_ANDROID_APK_ENDPOINT, {
+      method: 'HEAD',
+      cache: 'no-store',
+    });
+    if (!res.ok) return false;
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    return contentType.includes('application/vnd.android.package-archive');
+  } catch {
+    return false;
+  }
 }

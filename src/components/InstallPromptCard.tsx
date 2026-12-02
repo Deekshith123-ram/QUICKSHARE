@@ -160,7 +160,7 @@ export function InstallPromptCard({
             </div>
           </div>
 
-          <div className="mt-4 flex items-center justify-end gap-2.5">
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={onMaybeLater}
@@ -168,7 +168,18 @@ export function InstallPromptCard({
             >
               Maybe Later
             </button>
-            {canPromptNatively ? (
+            {installPlatform === 'android' && nativeDownloadUrls.android ? (
+              <a
+                href={nativeDownloadUrls.android}
+                download="QuickShare-debug.apk"
+                target={nativeDownloadUrls.android.startsWith('http') ? '_blank' : undefined}
+                rel={nativeDownloadUrls.android.startsWith('http') ? 'noopener noreferrer' : undefined}
+                className="min-h-[44px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Download Android App</span>
+              </a>
+            ) : canPromptNatively ? (
               <button
                 type="button"
                 disabled={isInstalling}
@@ -190,7 +201,18 @@ export function InstallPromptCard({
             )}
           </div>
 
-          {canPromptNatively ? (
+          {installPlatform === 'android' && nativeDownloadUrls.android ? (
+            <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-[#1E2633] flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>Downloads QuickShare-debug.apk</span>
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                className="font-medium text-[#0D6E6E] dark:text-[#2DD4BF] hover:underline whitespace-nowrap"
+              >
+                Install guide
+              </button>
+            </div>
+          ) : canPromptNatively ? (
             <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-[#1E2633] flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
               <span>Looking for an .exe, .dmg, .apk, or .ipa?</span>
               <button
@@ -292,16 +314,37 @@ export function InstallPromptCard({
                 </p>
 
                 {activeDownloadUrl ? (
-                  <a
-                    href={activeDownloadUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[42px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-2 transition-colors"
-                  >
-                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Download Native Installer</span>
-                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                  </a>
+                  <div className="space-y-3">
+                    <a
+                      href={activeDownloadUrl}
+                      download={guideTab === 'android' ? 'QuickShare-debug.apk' : undefined}
+                      target={activeDownloadUrl.startsWith('http') ? '_blank' : undefined}
+                      rel={activeDownloadUrl.startsWith('http') ? 'noopener noreferrer' : undefined}
+                      className="min-h-[42px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-2 transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {guideTab === 'android'
+                          ? 'Download Android App (QuickShare-debug.apk)'
+                          : 'Download Native Installer'}
+                      </span>
+                      {activeDownloadUrl.startsWith('http') ? (
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      ) : null}
+                    </a>
+
+                    {guideTab === 'android' ? (
+                      <ol className="rounded-lg border border-slate-200 dark:border-[#212936] bg-white dark:bg-[#131820] p-3 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                        <li className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                          <Smartphone className="w-3.5 h-3.5 text-[#0D6E6E] dark:text-[#2DD4BF]" aria-hidden="true" />
+                          <span>Android installation guide</span>
+                        </li>
+                        <li>1. Tap Download Android App to save <code className="font-mono">QuickShare-debug.apk</code>.</li>
+                        <li>2. Open the downloaded APK from Chrome Downloads or your notification bar.</li>
+                        <li>3. Allow &ldquo;Install unknown apps&rdquo; for Chrome or Files if prompted, then tap Install.</li>
+                      </ol>
+                    ) : null}
+                  </div>
                 ) : (
                   <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg px-3 py-2 leading-relaxed">
                     No pre-built binary URL is published on this web server yet. Compile the native

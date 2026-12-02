@@ -129,6 +129,9 @@ export default function App() {
               onOpenOffer={(offer) => setFocusedOffer(offer)}
               onChooseSaveDirectory={qs.chooseSaveDirectory}
               onNavigateTab={setActiveTab}
+              androidApkUrl={pwaInstall.androidApkUrl}
+              isNativeApp={pwaInstall.isNativeApp}
+              isAndroidBrowser={pwaInstall.installPlatform === 'android'}
             />
           ) : activeTab === 'received' ? (
             <ReceivedFilesView
@@ -196,6 +199,7 @@ export default function App() {
               nativeVersion={pwaInstall.nativeVersion}
               isPwaStandalone={pwaInstall.isPwaStandalone}
               pwaCanPromptNatively={pwaInstall.canPromptNatively}
+              androidApkUrl={pwaInstall.androidApkUrl}
               onInstallApp={pwaInstall.triggerInstall}
               onOpenInstallGuide={pwaInstall.openInstallGuide}
             />

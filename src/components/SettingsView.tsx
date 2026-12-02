@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, Bluetooth, CheckCircle2, Download, FolderOpen, Inbox, Lock, Monitor, Moon, Shield, Sun, Trash2 } from 'lucide-react';
+import { Bell, Bluetooth, CheckCircle2, Download, FolderOpen, Inbox, Lock, Monitor, Moon, Shield, Smartphone, Sun, Trash2 } from 'lucide-react';
 import type {
   BluetoothStatus,
   PlatformType,
@@ -37,6 +37,7 @@ interface SettingsViewProps {
   nativeVersion?: string;
   isPwaStandalone: boolean;
   pwaCanPromptNatively: boolean;
+  androidApkUrl?: string;
   onInstallApp: () => Promise<boolean>;
   onOpenInstallGuide: () => void;
 }
@@ -64,6 +65,7 @@ export function SettingsView({
   nativeVersion,
   isPwaStandalone,
   pwaCanPromptNatively,
+  androidApkUrl,
   onInstallApp,
   onOpenInstallGuide,
 }: SettingsViewProps) {
@@ -227,12 +229,24 @@ export function SettingsView({
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {androidApkUrl ? (
+                <a
+                  href={androidApkUrl}
+                  download="QuickShare-debug.apk"
+                  target={androidApkUrl.startsWith('http') ? '_blank' : undefined}
+                  rel={androidApkUrl.startsWith('http') ? 'noopener noreferrer' : undefined}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Download Android App</span>
+                </a>
+              ) : null}
               {pwaCanPromptNatively ? (
                 <button
                   type="button"
                   onClick={() => void onInstallApp()}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-[#2A3444] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-[#1A212C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Add Shortcut</span>
@@ -248,6 +262,34 @@ export function SettingsView({
             </div>
           )}
         </div>
+
+        {!isNativeApp && androidApkUrl ? (
+          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-[#1E2633] flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-slate-50/80 dark:bg-[#0B0E13]/60 border border-slate-200/80 dark:border-[#212936] p-3.5">
+            <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+              <p className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-[#0D6E6E] dark:text-[#2DD4BF]" aria-hidden="true" />
+                <span>Android APK Installation Guide (QuickShare-debug.apk)</span>
+              </p>
+              <p>
+                1. Tap <span className="font-medium text-slate-900 dark:text-slate-100">Download Android App</span> to
+                save <code className="font-mono">QuickShare-debug.apk</code>. 2. Open the APK from Chrome Downloads or
+                Files. 3. Allow &ldquo;Install unknown apps&rdquo; if prompted, then tap Install.
+              </p>
+            </div>
+            {isPwaStandalone ? (
+              <a
+                href={androidApkUrl}
+                download="QuickShare-debug.apk"
+                target={androidApkUrl.startsWith('http') ? '_blank' : undefined}
+                rel={androidApkUrl.startsWith('http') ? 'noopener noreferrer' : undefined}
+                className="min-h-[38px] px-3.5 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Download Android App</span>
+              </a>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       <section className="rounded-2xl border border-slate-200 dark:border-[#212936] bg-white dark:bg-[#131820] divide-y divide-slate-100 dark:divide-[#1E2633]">
