@@ -11,7 +11,7 @@ import {
 
 export type InstallPlatform = 'android' | 'ios' | 'windows' | 'macos' | 'other';
 
-interface BeforeInstallPromptEvent extends Event {
+export interface BeforeInstallPromptEvent extends Event {
   readonly platforms?: string[];
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
@@ -24,9 +24,23 @@ interface StoredInstallState {
 }
 
 const STORAGE_KEY = 'quickshare.pwaInstall';
-const INITIAL_SUGGESTION_DELAY_MS = 12_000;
+const INITIAL_SUGGESTION_DELAY_MS = 2_500;
 const FIRST_DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const REPEAT_DISMISS_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+// Early module-level capture so we never miss Chrome's beforeinstallprompt if it fires before React mounts
+let earlyDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let sessionBannerDismissed = false;
+
+if (typeof window !== 'undefined' && !isGenuineNativeApp()) {
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    earlyDeferredPrompt = e as BeforeInstallPromptEvent;
+  });
+  window.addEventListener('appinstalled', () => {
+    earlyDeferredPrompt = null;
+  });
+}
 
 function loadInstallState(): StoredInstallState {
   if (typeof localStorage === 'undefined') return {};
@@ -104,10 +118,13 @@ export function usePWAInstall() {
   const [nativeDetails, setNativeDetails] = useState<NativeRuntimeDetails>(() =>
     getNativeRuntimeDetails()
   );
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => earlyDeferredPrompt
+  );
   const [isPwaInstalled, setIsPwaInstalled] = useState<boolean>(() => isPwaStandalone());
   const [isSuggestionVisible, setIsSuggestionVisible] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [isIOSGuideOpen, setIsIOSGuideOpen] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
   const [localAndroidApkAvailable, setLocalAndroidApkAvailable] = useState(false);
 
@@ -122,6 +139,7 @@ export function usePWAInstall() {
       if (details.isNativeApp) {
         setIsSuggestionVisible(false);
         setIsGuideOpen(false);
+        setIsIOSGuideOpen(false);
       }
     });
     return () => {
@@ -147,6 +165,7 @@ export function usePWAInstall() {
     if (isNativeApp) {
       setIsSuggestionVisible(false);
       setIsGuideOpen(false);
+      setIsIOSGuideOpen(false);
       return;
     }
 
@@ -156,6 +175,7 @@ export function usePWAInstall() {
         setIsPwaInstalled(true);
         setIsSuggestionVisible(false);
         setIsGuideOpen(false);
+        setIsIOSGuideOpen(false);
       }
     };
 
@@ -169,14 +189,18 @@ export function usePWAInstall() {
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+      const promptEvent = e as BeforeInstallPromptEvent;
+      earlyDeferredPrompt = promptEvent;
+      setDeferredPrompt(promptEvent);
     };
 
     const handleAppInstalled = () => {
+      earlyDeferredPrompt = null;
       setIsPwaInstalled(true);
       setDeferredPrompt(null);
       setIsSuggestionVisible(false);
       setIsGuideOpen(false);
+      setIsIOSGuideOpen(false);
       const prev = loadInstallState();
       saveInstallState({ ...prev, installedAt: Date.now() });
     };
@@ -191,9 +215,15 @@ export function usePWAInstall() {
     };
   }, [isNativeApp]);
 
-  // Smart, non-intrusive timing on web browsers only (never shown in Capacitor or Tauri native apps)
+  // Show non-intrusive install banner only when PWA install is available (beforeinstallprompt or iOS Safari)
   useEffect(() => {
-    if (isInstalled) {
+    if (isInstalled || sessionBannerDismissed) {
+      setIsSuggestionVisible(false);
+      return;
+    }
+
+    const canOfferBanner = Boolean(deferredPrompt) || env.isIOSSafari;
+    if (!canOfferBanner) {
       setIsSuggestionVisible(false);
       return;
     }
@@ -206,25 +236,17 @@ export function usePWAInstall() {
       return;
     }
 
-    const hasPlatformInstallPath =
-      Boolean(deferredPrompt) ||
-      env.installPlatform === 'ios' ||
-      env.installPlatform === 'android' ||
-      env.installPlatform === 'windows' ||
-      env.installPlatform === 'macos';
-
-    if (!hasPlatformInstallPath) return;
-
     const timer = setTimeout(() => {
-      if (!isGenuineNativeApp() && !isPwaStandalone()) {
+      if (!isGenuineNativeApp() && !isPwaStandalone() && !sessionBannerDismissed) {
         setIsSuggestionVisible(true);
       }
     }, INITIAL_SUGGESTION_DELAY_MS);
 
     return () => clearTimeout(timer);
-  }, [deferredPrompt, env.installPlatform, isInstalled]);
+  }, [deferredPrompt, env.isIOSSafari, isInstalled]);
 
   const dismissSuggestion = useCallback(() => {
+    sessionBannerDismissed = true;
     setIsSuggestionVisible(false);
     const prev = loadInstallState();
     saveInstallState({
@@ -242,19 +264,23 @@ export function usePWAInstall() {
       try {
         await deferredPrompt.prompt();
         const { outcome } = await deferredPrompt.userChoice;
+        earlyDeferredPrompt = null;
+        setDeferredPrompt(null);
+
         if (outcome === 'accepted') {
           setIsPwaInstalled(true);
-          setDeferredPrompt(null);
           setIsSuggestionVisible(false);
           setIsGuideOpen(false);
           const prev = loadInstallState();
           saveInstallState({ ...prev, installedAt: Date.now() });
           return true;
         }
-        setDeferredPrompt(null);
+
         dismissSuggestion();
         return false;
       } catch {
+        earlyDeferredPrompt = null;
+        setDeferredPrompt(null);
         setIsGuideOpen(true);
         return false;
       } finally {
@@ -263,17 +289,32 @@ export function usePWAInstall() {
     }
 
     setIsSuggestionVisible(false);
-    setIsGuideOpen(true);
+    if (env.isIOSSafari || env.installPlatform === 'ios') {
+      setIsIOSGuideOpen(true);
+    } else {
+      setIsGuideOpen(true);
+    }
     return false;
-  }, [deferredPrompt, dismissSuggestion, isInstalled]);
+  }, [deferredPrompt, dismissSuggestion, env.installPlatform, env.isIOSSafari, isInstalled]);
 
   const openInstallGuide = useCallback(() => {
     setIsSuggestionVisible(false);
+    setIsIOSGuideOpen(false);
     setIsGuideOpen(true);
   }, []);
 
   const closeInstallGuide = useCallback(() => {
     setIsGuideOpen(false);
+  }, []);
+
+  const openIOSInstallGuide = useCallback(() => {
+    setIsSuggestionVisible(false);
+    setIsGuideOpen(false);
+    setIsIOSGuideOpen(true);
+  }, []);
+
+  const closeIOSInstallGuide = useCallback(() => {
+    setIsIOSGuideOpen(false);
   }, []);
 
   const resolvedNativeDownloadUrls: NativeDownloadUrls = useMemo(
@@ -296,17 +337,20 @@ export function usePWAInstall() {
     isPwaStandalone: isPwaInstalled,
     nativeDownloadUrls: resolvedNativeDownloadUrls,
     androidApkUrl: resolvedNativeDownloadUrls.android,
-    canPromptNatively: Boolean(deferredPrompt) && !isNativeApp,
+    canPromptNatively: Boolean(deferredPrompt) && !isInstalled,
     installPlatform: env.installPlatform,
     isIOSSafari: env.isIOSSafari,
     isMacSafari: env.isMacSafari,
     isAndroidChrome: env.isAndroidChrome,
     isSuggestionVisible,
     isGuideOpen,
+    isIOSGuideOpen,
     isInstalling,
     triggerInstall,
     dismissSuggestion,
     openInstallGuide,
     closeInstallGuide,
+    openIOSInstallGuide,
+    closeIOSInstallGuide,
   };
 }

@@ -37,6 +37,7 @@ interface SettingsViewProps {
   nativeVersion?: string;
   isPwaStandalone: boolean;
   pwaCanPromptNatively: boolean;
+  isIOSSafari?: boolean;
   androidApkUrl?: string;
   onInstallApp: () => Promise<boolean>;
   onOpenInstallGuide: () => void;
@@ -65,6 +66,7 @@ export function SettingsView({
   nativeVersion,
   isPwaStandalone,
   pwaCanPromptNatively,
+  isIOSSafari = false,
   androidApkUrl,
   onInstallApp,
   onOpenInstallGuide,
@@ -204,8 +206,8 @@ export function SettingsView({
                   ? `Running as an installed native OS application (${nativeRuntime}) · Package ID: ${nativeAppId || 'quickshare'} · v${nativeVersion || '2.1.0'}.`
                   : `Running inside native application container (${nativeRuntime}).`
                 : isPwaStandalone
-                ? 'Running as a Browser Web Shortcut (PWA). This provides a standalone browser window, while native .apk/.ipa/.exe/.dmg installers use the Capacitor and Tauri targets.'
-                : 'Running in a web browser. Native OS packages are configured for Android, iOS, Windows, and macOS, or you can add a browser web shortcut.'}
+                ? 'Running as an installed QuickShare Web App (PWA) in standalone mode.'
+                : 'Running in a web browser. Install QuickShare as a web app or download native Android/Windows builds from Downloads.'}
             </p>
           </div>
 
@@ -218,7 +220,7 @@ export function SettingsView({
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
                 <CheckCircle2 className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0" aria-hidden="true" />
-                <span>Browser Web Shortcut</span>
+                <span>Installed Web App (PWA)</span>
               </span>
               <button
                 type="button"
@@ -246,10 +248,19 @@ export function SettingsView({
                 <button
                   type="button"
                   onClick={() => void onInstallApp()}
-                  className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-[#2A3444] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-[#1A212C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  className="min-h-[40px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Add Shortcut</span>
+                  <span>Install QuickShare</span>
+                </button>
+              ) : isIOSSafari ? (
+                <button
+                  type="button"
+                  onClick={() => void onInstallApp()}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add to Home Screen</span>
                 </button>
               ) : null}
               <button

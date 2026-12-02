@@ -77,6 +77,11 @@ export default function App() {
         receivedFilesCount={receivedFilesCount}
         theme={theme}
         onChangeTheme={setTheme}
+        pwaInstalled={pwaInstall.isInstalled}
+        pwaCanPromptNatively={pwaInstall.canPromptNatively}
+        isIOSSafari={pwaInstall.isIOSSafari}
+        onInstallPWA={pwaInstall.triggerInstall}
+        onOpenIOSInstallGuide={pwaInstall.openIOSInstallGuide}
       />
 
       <main className="flex-1 min-w-0">
@@ -202,6 +207,7 @@ export default function App() {
               nativeVersion={pwaInstall.nativeVersion}
               isPwaStandalone={pwaInstall.isPwaStandalone}
               pwaCanPromptNatively={pwaInstall.canPromptNatively}
+              isIOSSafari={pwaInstall.isIOSSafari}
               androidApkUrl={pwaInstall.androidApkUrl}
               onInstallApp={pwaInstall.triggerInstall}
               onOpenInstallGuide={pwaInstall.openInstallGuide}
@@ -245,11 +251,14 @@ export default function App() {
         nativeDownloadUrls={pwaInstall.nativeDownloadUrls}
         isSuggestionVisible={pwaInstall.isSuggestionVisible}
         isGuideOpen={pwaInstall.isGuideOpen}
+        isIOSGuideOpen={pwaInstall.isIOSGuideOpen}
         isInstalling={pwaInstall.isInstalling}
         onInstallNow={pwaInstall.triggerInstall}
         onMaybeLater={pwaInstall.dismissSuggestion}
         onOpenGuide={pwaInstall.openInstallGuide}
         onCloseGuide={pwaInstall.closeInstallGuide}
+        onCloseIOSGuide={pwaInstall.closeIOSInstallGuide}
+        onOpenDownloads={() => setActiveTab('downloads')}
       />
     </div>
   );

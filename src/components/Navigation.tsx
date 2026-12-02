@@ -14,6 +14,11 @@ interface NavigationProps {
   receivedFilesCount: number;
   theme: ThemePreference;
   onChangeTheme: (theme: ThemePreference) => void;
+  pwaInstalled?: boolean;
+  pwaCanPromptNatively?: boolean;
+  isIOSSafari?: boolean;
+  onInstallPWA?: () => Promise<boolean>;
+  onOpenIOSInstallGuide?: () => void;
 }
 
 function getStatusLabel(state: DiscoveryState): string {
@@ -44,6 +49,11 @@ export function Navigation({
   receivedFilesCount,
   theme,
   onChangeTheme,
+  pwaInstalled = false,
+  pwaCanPromptNatively = false,
+  isIOSSafari = false,
+  onInstallPWA,
+  onOpenIOSInstallGuide,
 }: NavigationProps) {
   const navItems: Array<{
     id: ActiveTab;
@@ -132,6 +142,25 @@ export function Navigation({
           })}
         </nav>
 
+        {!pwaInstalled && (pwaCanPromptNatively || isIOSSafari) ? (
+          <div className="px-3 pb-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (pwaCanPromptNatively) {
+                  void onInstallPWA?.();
+                } else {
+                  onOpenIOSInstallGuide?.();
+                }
+              }}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold transition-colors"
+            >
+              <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{pwaCanPromptNatively ? 'Install QuickShare' : 'Install on iPhone / iPad'}</span>
+            </button>
+          </div>
+        ) : null}
+
         <div className="p-4 border-t border-slate-200/80 dark:border-[#212936]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Appearance</span>
@@ -178,9 +207,25 @@ export function Navigation({
         </div>
 
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
+          <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[96px] sm:max-w-[130px]">
             {deviceName}
           </span>
+          {!pwaInstalled && (pwaCanPromptNatively || isIOSSafari) ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (pwaCanPromptNatively) {
+                  void onInstallPWA?.();
+                } else {
+                  onOpenIOSInstallGuide?.();
+                }
+              }}
+              className="min-h-[34px] px-2.5 rounded-lg bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Install</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={cycleTheme}

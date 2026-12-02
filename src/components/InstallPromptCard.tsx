@@ -27,11 +27,14 @@ interface InstallPromptCardProps {
   nativeDownloadUrls: NativeDownloadUrls;
   isSuggestionVisible: boolean;
   isGuideOpen: boolean;
+  isIOSGuideOpen: boolean;
   isInstalling: boolean;
   onInstallNow: () => Promise<boolean>;
   onMaybeLater: () => void;
   onOpenGuide: () => void;
   onCloseGuide: () => void;
+  onCloseIOSGuide: () => void;
+  onOpenDownloads?: () => void;
 }
 
 type GuideTab = 'android' | 'ios' | 'windows' | 'macos';
@@ -79,6 +82,7 @@ const NATIVE_PACKAGE_META: Record<
 };
 
 export function InstallPromptCard({
+  isInstalled,
   isNativeApp,
   isPwaStandalone,
   canPromptNatively,
@@ -88,11 +92,13 @@ export function InstallPromptCard({
   nativeDownloadUrls,
   isSuggestionVisible,
   isGuideOpen,
+  isIOSGuideOpen,
   isInstalling,
   onInstallNow,
   onMaybeLater,
-  onOpenGuide,
   onCloseGuide,
+  onCloseIOSGuide,
+  onOpenDownloads,
 }: InstallPromptCardProps) {
   const [guideTab, setGuideTab] = useState<GuideTab>(() => toInitialTab(installPlatform));
 
@@ -114,14 +120,20 @@ export function InstallPromptCard({
 
   const activeNativeMeta = NATIVE_PACKAGE_META[guideTab];
   const activeDownloadUrl = nativeDownloadUrls[guideTab];
+  const showBanner =
+    isSuggestionVisible &&
+    !isInstalled &&
+    !isGuideOpen &&
+    !isIOSGuideOpen &&
+    (canPromptNatively || isIOSSafari);
 
   return (
     <>
-      {isSuggestionVisible && !isGuideOpen && !isPwaStandalone ? (
+      {showBanner ? (
         <aside
           role="region"
-          aria-label="QuickShare app installation options"
-          className="fixed z-40 bottom-[76px] left-3 right-3 sm:left-auto sm:right-6 sm:bottom-6 sm:w-[390px] rounded-2xl border border-slate-200 dark:border-[#212936] bg-white/95 dark:bg-[#131820]/95 backdrop-blur-md shadow-lg shadow-slate-900/10 dark:shadow-black/45 p-4 sm:p-5 transition-all duration-200"
+          aria-label="Install QuickShare web app"
+          className="fixed z-40 bottom-[76px] left-3 right-3 sm:left-auto sm:right-6 sm:bottom-6 sm:w-[396px] rounded-2xl border border-slate-200 dark:border-[#212936] bg-white/95 dark:bg-[#131820]/95 backdrop-blur-md shadow-lg shadow-slate-900/10 dark:shadow-black/45 p-4 sm:p-5 transition-all duration-200"
         >
           <div className="flex items-start gap-3.5">
             <div className="relative shrink-0 mt-0.5">
@@ -130,101 +142,173 @@ export function InstallPromptCard({
                 aria-hidden="true"
                 className="absolute -bottom-1 -right-1 w-5 h-5 rounded-md bg-white dark:bg-[#131820] border border-slate-200 dark:border-[#2A3444] flex items-center justify-center text-[#0D6E6E] dark:text-[#2DD4BF]"
               >
-                <Download className="w-3 h-3" />
+                {canPromptNatively ? <Download className="w-3 h-3" /> : <Share className="w-3 h-3" />}
               </span>
             </div>
 
             <div className="flex-1 min-w-0">
               <div className="flex items-start justify-between gap-2">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
-                  Install QuickShare
+                  {canPromptNatively ? 'Install QuickShare' : 'Install QuickShare on iPhone / iPad'}
                 </h2>
                 <button
                   type="button"
                   onClick={onMaybeLater}
-                  aria-label="Dismiss installation suggestion"
+                  aria-label="Dismiss installation banner"
                   className="-mt-1 -mr-1 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A212C] transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Get faster access to nearby file sharing with a native OS build or a browser web app
-                shortcut.
-              </p>
-
-              <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                Native Capacitor &amp; Tauri targets · Optional browser shortcut
-              </p>
+              {canPromptNatively ? (
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Install QuickShare as an app for one-tap launch, a standalone window, and offline support.
+                </p>
+              ) : (
+                <div className="mt-1.5 space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <p className="text-slate-500 dark:text-slate-400">
+                    Safari uses Add to Home Screen instead of an automatic install prompt:
+                  </p>
+                  <ol className="space-y-1 text-slate-700 dark:text-slate-200">
+                    <li className="flex items-center gap-1.5">
+                      <Share className="w-3.5 h-3.5 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0" aria-hidden="true" />
+                      <span>1. Tap <strong>Share</strong> in Safari&apos;s toolbar.</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <PlusSquare className="w-3.5 h-3.5 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0" aria-hidden="true" />
+                      <span>2. Tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</span>
+                    </li>
+                  </ol>
+                </div>
+              )}
             </div>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={onMaybeLater}
-              className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-[#2A3444] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1A212C] transition-colors whitespace-nowrap"
-            >
-              Maybe Later
-            </button>
-            {installPlatform === 'android' && nativeDownloadUrls.android ? (
-              <a
-                href={nativeDownloadUrls.android}
-                download="QuickShare-debug.apk"
-                target={nativeDownloadUrls.android.startsWith('http') ? '_blank' : undefined}
-                rel={nativeDownloadUrls.android.startsWith('http') ? 'noopener noreferrer' : undefined}
-                className="min-h-[44px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Download Android App</span>
-              </a>
-            ) : canPromptNatively ? (
-              <button
-                type="button"
-                disabled={isInstalling}
-                onClick={() => void onInstallNow()}
-                className="min-h-[44px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap disabled:opacity-60"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{isInstalling ? 'Installing...' : 'Add Browser Shortcut'}</span>
-              </button>
+            {canPromptNatively ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onMaybeLater}
+                  className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-[#2A3444] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1A212C] transition-colors whitespace-nowrap"
+                >
+                  Not now
+                </button>
+                <button
+                  type="button"
+                  disabled={isInstalling}
+                  onClick={() => void onInstallNow()}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isInstalling ? 'Installing...' : 'Install QuickShare'}</span>
+                </button>
+              </>
             ) : (
               <button
                 type="button"
-                onClick={onOpenGuide}
-                className="min-h-[44px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                onClick={onMaybeLater}
+                className="min-h-[42px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold transition-colors whitespace-nowrap"
               >
-                <Package className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>App Packages &amp; Setup</span>
+                Got it
               </button>
             )}
           </div>
 
-          {installPlatform === 'android' && nativeDownloadUrls.android ? (
-            <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-[#1E2633] flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-              <span>Downloads QuickShare-debug.apk</span>
+          {onOpenDownloads ? (
+            <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-[#1E2633] flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>Prefer a native Android APK or Windows EXE?</span>
               <button
                 type="button"
-                onClick={onOpenGuide}
+                onClick={() => {
+                  onMaybeLater();
+                  onOpenDownloads();
+                }}
                 className="font-medium text-[#0D6E6E] dark:text-[#2DD4BF] hover:underline whitespace-nowrap"
               >
-                Install guide
-              </button>
-            </div>
-          ) : canPromptNatively ? (
-            <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-[#1E2633] flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-              <span>Looking for an .exe, .dmg, .apk, or .ipa?</span>
-              <button
-                type="button"
-                onClick={onOpenGuide}
-                className="font-medium text-[#0D6E6E] dark:text-[#2DD4BF] hover:underline whitespace-nowrap"
-              >
-                Native packages
+                Downloads
               </button>
             </div>
           ) : null}
         </aside>
+      ) : null}
+
+      {/* Dedicated iPhone / iPad Safari Add to Home Screen modal */}
+      {isIOSGuideOpen && !isInstalled ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/45 dark:bg-black/65 backdrop-blur-xs sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ios-pwa-install-title"
+        >
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-[#212936] bg-white dark:bg-[#131820] shadow-2xl overflow-hidden">
+            <div className="sm:hidden w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3" />
+
+            <div className="px-5 pt-4 sm:pt-5 pb-4 border-b border-slate-200 dark:border-[#212936] flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <BrandMark size={36} className="shrink-0" />
+                <div>
+                  <h2
+                    id="ios-pwa-install-title"
+                    className="text-base font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    Install QuickShare on iPhone / iPad
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Add to Home Screen in Safari
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseIOSGuide}
+                aria-label="Close iOS install instructions"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1A212C] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                iPhone and iPad Safari do not support Chrome&apos;s one-tap install prompt. Follow these steps to
+                install QuickShare as a standalone app:
+              </p>
+
+              <ol className="space-y-3 text-xs text-slate-700 dark:text-slate-200">
+                <li className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-[#212936] bg-slate-50/70 dark:bg-[#0B0E13]/60 p-3">
+                  <Share className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>1. Tap Share</strong> in Safari&apos;s bottom or top toolbar.
+                  </span>
+                </li>
+                <li className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-[#212936] bg-slate-50/70 dark:bg-[#0B0E13]/60 p-3">
+                  <PlusSquare className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>2. Tap Add to Home Screen</strong> from the share sheet menu.
+                  </span>
+                </li>
+                <li className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-[#212936] bg-slate-50/70 dark:bg-[#0B0E13]/60 p-3">
+                  <Check className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>3. Tap Add</strong> to place QuickShare on your Home Screen.
+                  </span>
+                </li>
+              </ol>
+            </div>
+
+            <div className="px-5 py-4 border-t border-slate-200 dark:border-[#212936] flex justify-end bg-slate-50/70 dark:bg-[#0B0E13]/60">
+              <button
+                type="button"
+                onClick={onCloseIOSGuide}
+                className="min-h-[42px] px-5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 text-xs font-semibold transition-colors"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {isGuideOpen ? (
@@ -245,10 +329,10 @@ export function InstallPromptCard({
                     id="install-guide-title"
                     className="text-base font-semibold text-slate-900 dark:text-slate-100"
                   >
-                    QuickShare Native Apps &amp; Web Shortcut
+                    QuickShare Native Apps &amp; Web App (PWA)
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Native OS application packages vs optional browser shortcut
+                    Native OS application packages and installable Progressive Web App
                   </p>
                 </div>
               </div>
@@ -346,24 +430,34 @@ export function InstallPromptCard({
                     ) : null}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg px-3 py-2 leading-relaxed">
-                    No pre-built binary URL is published on this web server yet. Compile the native
-                    package from <code className="font-mono">{activeNativeMeta.sourcePath}</code> on a
-                    matching Android SDK / Xcode / Windows / macOS toolchain.
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-[#212936] bg-white dark:bg-[#131820] px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                    <span>Download published installers from the Downloads page.</span>
+                    {onOpenDownloads ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onCloseGuide();
+                          onOpenDownloads();
+                        }}
+                        className="font-semibold text-[#0D6E6E] dark:text-[#2DD4BF] hover:underline whitespace-nowrap"
+                      >
+                        Go to Downloads
+                      </button>
+                    ) : null}
+                  </div>
                 )}
               </div>
 
-              {/* Separate Browser Web Shortcut section */}
+              {/* Separate Browser Web App (PWA) section */}
               {!isPwaStandalone ? (
                 <div className="pt-2 border-t border-slate-100 dark:border-[#1E2633] space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Browser Web Shortcut (PWA)
+                        Installable Web App (PWA)
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Adds a standalone browser window shortcut — distinct from a native OS installer.
+                        Installs QuickShare directly from your browser as a standalone application.
                       </p>
                     </div>
                   </div>
@@ -373,10 +467,10 @@ export function InstallPromptCard({
                       type="button"
                       disabled={isInstalling}
                       onClick={() => void onInstallNow()}
-                      className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-[#2A3444] hover:bg-slate-50 dark:hover:bg-[#1A212C] text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-2 transition-colors"
+                      className="min-h-[42px] px-4 rounded-xl bg-[#0D6E6E] hover:bg-[#0A5858] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#0B0E13] text-xs font-semibold inline-flex items-center gap-2 transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{isInstalling ? 'Adding shortcut...' : 'Add Browser Shortcut'}</span>
+                      <span>{isInstalling ? 'Installing...' : 'Install QuickShare'}</span>
                     </button>
                   ) : null}
 
@@ -384,7 +478,7 @@ export function InstallPromptCard({
                     <ol className="space-y-2.5 text-xs">
                       {installPlatform === 'ios' && !isIOSSafari ? (
                         <li className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/30 p-3 text-amber-900 dark:text-amber-200">
-                          For a web shortcut on iPhone or iPad, open{' '}
+                          To install as a web app on iPhone or iPad, open{' '}
                           <span className="font-mono">quickshare-iota-wheat.vercel.app</span> in Safari.
                         </li>
                       ) : null}
@@ -397,15 +491,16 @@ export function InstallPromptCard({
                     <div className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-400">
                       <MoreVertical className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0 mt-0.5" />
                       <span>
-                        In Chrome/Edge, open the browser menu (⋮) and choose Add to Home screen / Install app.
+                        In Chrome or Edge on Android, open the browser menu (⋮) and choose Install app or Add to Home
+                        screen.
                       </span>
                     </div>
                   ) : guideTab === 'windows' ? (
                     <div className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-400">
                       <MonitorDown className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0 mt-0.5" />
                       <span>
-                        In Edge or Chrome on Windows, click the install icon in the address bar to create a web
-                        app shortcut.
+                        In Chrome or Edge on Windows, click Install QuickShare or use the install icon in the browser
+                        address bar.
                       </span>
                     </div>
                   ) : (
@@ -416,8 +511,8 @@ export function InstallPromptCard({
                         <Laptop className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0 mt-0.5" />
                       )}
                       <span>
-                        In Safari on macOS choose File → Add to Dock; in Chrome/Edge click the address-bar
-                        shortcut icon.
+                        In Chrome or Edge on macOS click the address-bar install icon; in Safari choose File → Add to
+                        Dock.
                       </span>
                     </div>
                   )}
@@ -425,7 +520,7 @@ export function InstallPromptCard({
               ) : (
                 <div className="rounded-xl border border-slate-200 dark:border-[#212936] p-3 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <Check className="w-4 h-4 text-[#0D6E6E] dark:text-[#2DD4BF] shrink-0" />
-                  <span>Currently running as a Browser Web Shortcut (PWA).</span>
+                  <span>QuickShare is currently running as an installed Web App (PWA).</span>
                 </div>
               )}
             </div>
